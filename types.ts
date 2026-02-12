@@ -1,0 +1,83 @@
+export enum RoomType {
+  LOBBY = 'LOBBY',
+  OFFICE = 'OFFICE',
+  CONDO = 'CONDO',
+  RETAIL = 'RETAIL',
+  ELEVATOR_SHAFT = 'ELEVATOR_SHAFT',
+}
+
+export enum PersonState {
+  IDLE = 'IDLE',
+  WALKING_TO_ELEVATOR = 'WALKING_TO_ELEVATOR',
+  WAITING_FOR_ELEVATOR = 'WAITING_FOR_ELEVATOR',
+  RIDING_ELEVATOR = 'RIDING_ELEVATOR',
+  WALKING_TO_ROOM = 'WALKING_TO_ROOM',
+  WORKING = 'WORKING',
+  LEAVING = 'LEAVING',
+}
+
+export enum ElevatorState {
+  IDLE = 'IDLE',
+  MOVING = 'MOVING',
+  OPENING = 'OPENING',
+  OPEN = 'OPEN',
+  CLOSING = 'CLOSING',
+}
+
+export interface Coordinates {
+  x: number;
+  y: number; // Floor number essentially (visualized as y)
+}
+
+export interface Room {
+  id: string;
+  type: RoomType;
+  floor: number;
+  x: number; // Grid X
+  width: number;
+  occupants: string[]; // Person IDs
+}
+
+export interface Person {
+  id: string;
+  floor: number;
+  x: number; // Pixel X position within the floor
+  targetFloor: number;
+  targetX: number;
+  state: PersonState;
+  stateTimer: number; // For waiting/working durations
+  elevatorId?: string; // If riding
+  color: string;
+  destinationRoomId?: string;
+  waitingAtShaftId?: string; // Which shaft are they queuing for specifically
+}
+
+export interface Elevator {
+  id: string;
+  x: number; // Grid X position of the shaft
+  currentY: number; // Pixel Y position (smooth movement)
+  floor: number; // Discrete floor
+  targetFloors: number[]; // Queue of floors to visit
+  state: ElevatorState;
+  direction: 'UP' | 'DOWN' | 'IDLE'; // Crucial for SimTower logic
+  passengers: string[]; // Person IDs
+  doorTimer: number;
+  capacity: number;
+  maxFloor: number;
+  minFloor: number;
+  returnFloor: number; // Floor to return to when idle
+  idleTimer: number; // Ticks spent idle
+}
+
+export interface GameState {
+  money: number;
+  time: number; // Game ticks
+  day: number;
+  hour: number;
+  rooms: Room[];
+  people: Person[];
+  elevators: Elevator[];
+  floorsCount: number;
+  selectedTool: RoomType | null;
+  cameraY: number; // Scroll position
+}
