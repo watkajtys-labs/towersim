@@ -6,6 +6,8 @@ export enum RoomType {
   ELEVATOR_SHAFT = 'ELEVATOR_SHAFT',
 }
 
+export type ToolType = RoomType | 'DEMOLISH';
+
 export enum PersonState {
   IDLE = 'IDLE',
   WALKING_TO_ELEVATOR = 'WALKING_TO_ELEVATOR',
@@ -80,6 +82,6 @@ export interface GameState {
   people: Person[];
   elevators: Elevator[];
   floorsCount: number;
-  selectedTool: RoomType | null;
+  selectedTool: ToolType | null;
   cameraY: number; // Scroll position
 }

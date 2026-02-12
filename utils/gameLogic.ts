@@ -4,7 +4,8 @@ import {
   Elevator, 
   PersonState, 
   ElevatorState, 
-  RoomType 
+  RoomType,
+  ToolType
 } from '../types';
 import { 
   FLOOR_HEIGHT_PX, 
@@ -83,8 +84,28 @@ export const isValidPlacement = (
   state: GameState, 
   x: number, 
   floor: number, 
-  type: RoomType
+  tool: ToolType
 ): { valid: boolean; reason?: string } => {
+
+  // --- DEMOLISH MODE ---
+  if (tool === 'DEMOLISH') {
+      // Check if there is anything at this coordinate to delete
+      const roomHere = state.rooms.find(r => 
+        r.floor === floor && x >= r.x && x < r.x + r.width
+      );
+      
+      const elevatorHere = state.elevators.find(e => 
+        floor >= e.minFloor && floor <= e.maxFloor &&
+        x >= (e.x / CELL_WIDTH) && x < (e.x / CELL_WIDTH) + ROOM_STATS[RoomType.ELEVATOR_SHAFT].width
+      );
+
+      if (roomHere) return { valid: true };
+      if (elevatorHere) return { valid: true };
+      return { valid: false, reason: "Nothing to demolish" };
+  }
+
+  // --- BUILD MODE ---
+  const type = tool as RoomType;
   const stats = ROOM_STATS[type];
   const width = stats.width;
 
@@ -536,6 +557,12 @@ function updatePerson(p: Person, state: GameState): Person {
                   }
               }
           }
+      } else {
+          // Elevator disappeared (Demolished while riding!)
+          p.state = PersonState.LEAVING; // Evicted
+          p.elevatorId = undefined;
+          p.floor = 1; // Teleport to lobby to prevent stuck
+          p.x = -100;
       }
   }
 
@@ -543,14 +570,36 @@ function updatePerson(p: Person, state: GameState): Person {
   if (p.state === PersonState.WORKING) {
       p.stateTimer--;
 
-      // Wandering inside room
-      if (Math.random() < 0.02) { // 2% chance per tick to wander
-         const room = state.rooms.find(r => r.id === p.destinationRoomId);
-         if (room) {
-            const minX = room.x * CELL_WIDTH + 10;
-            const maxX = (room.x + room.width) * CELL_WIDTH - 10;
-            p.targetX = minX + Math.random() * (maxX - minX);
-         }
+      // Check if room still exists (EVICTION CHECK)
+      const room = state.rooms.find(r => r.id === p.destinationRoomId);
+      if (!room) {
+           // EVICTED! Room demolished.
+           if (p.floor === 1) {
+               p.state = PersonState.LEAVING;
+               p.targetX = -100;
+           } else {
+               // Must queue for elevator to leave
+               const exitShaft = findNearestElevatorShaft(state, p.floor, p.x, 1);
+               if (exitShaft) {
+                   p.state = PersonState.WALKING_TO_ELEVATOR;
+                   p.targetFloor = 1;
+                   p.waitingAtShaftId = exitShaft.id;
+                   p.targetX = exitShaft.x + 50 + (Math.random() * 20);
+                   p.destinationRoomId = undefined; // No room to go back to
+               } else {
+                   // Stranded (No elevator on this floor)
+                   p.state = PersonState.LEAVING;
+                   p.targetX = -100; 
+               }
+           }
+           p.destinationRoomId = undefined;
+      } else {
+          // Wandering inside room
+          if (Math.random() < 0.02) { 
+             const minX = room.x * CELL_WIDTH + 10;
+             const maxX = (room.x + room.width) * CELL_WIDTH - 10;
+             p.targetX = minX + Math.random() * (maxX - minX);
+          }
       }
 
       if (p.stateTimer <= 0) {

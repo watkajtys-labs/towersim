@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { GameState, RoomType } from '../types';
+import { GameState, RoomType, ToolType } from '../types';
 import { ROOM_STATS } from '../constants';
 
 interface ControlsProps {
   gameState: GameState;
-  onSelectTool: (tool: RoomType | null) => void;
+  onSelectTool: (tool: ToolType | null) => void;
 }
 
 const Controls: React.FC<ControlsProps> = ({ gameState, onSelectTool }) => {
@@ -24,6 +24,9 @@ const Controls: React.FC<ControlsProps> = ({ gameState, onSelectTool }) => {
 
   const getInspectorMessage = () => {
       if (gameState.selectedTool) {
+          if (gameState.selectedTool === 'DEMOLISH') {
+              return "BULLDOZER: Click rooms or elevators to destroy them. Costs vary.";
+          }
           const stats = ROOM_STATS[gameState.selectedTool];
           return `BUILDING: ${stats.name} | COST: $${stats.cost} | INCOME: $${stats.income}/day | CAPACITY: ${stats.capacity}`;
       }
@@ -68,6 +71,8 @@ const Controls: React.FC<ControlsProps> = ({ gameState, onSelectTool }) => {
       {/* Left Sidebar - Tools */}
       <div className="fixed top-10 left-0 bottom-8 w-20 bg-[#c0c0c0] border-r-2 border-white border-t-2 border-t-white/50 flex flex-col p-1 gap-2 z-50 font-['VT323'] select-none shadow-xl overflow-y-auto">
            <div className="bg-[#000080] text-white px-1 text-center text-sm mb-1 shadow-sm border border-black/20">TOOLS</div>
+           
+           {/* Standard Build Tools */}
            {Object.values(RoomType).map((type) => {
               if (type === RoomType.LOBBY) return null;
               const stats = ROOM_STATS[type];
@@ -79,17 +84,30 @@ const Controls: React.FC<ControlsProps> = ({ gameState, onSelectTool }) => {
                   key={type}
                   onClick={() => canAfford && onSelectTool(isSelected ? null : type)}
                   disabled={!canAfford}
-                  className={`win95-btn p-1 flex flex-col items-center justify-center h-20 active:translate-y-[1px] relative shrink-0 transition-none
+                  className={`win95-btn p-1 flex flex-col items-center justify-center h-16 active:translate-y-[1px] relative shrink-0 transition-none
                     ${isSelected ? 'bg-white border-inset' : ''} 
                     ${!canAfford ? 'opacity-50 grayscale cursor-not-allowed' : ''}
                   `}
                 >
-                   <div className="w-14 h-5 mb-1 border-2 border-black/50 shadow-sm" style={{backgroundColor: stats.color}}></div>
+                   <div className="w-14 h-4 mb-1 border-2 border-black/50 shadow-sm" style={{backgroundColor: stats.color}}></div>
                    <span className="leading-none text-base tracking-wide text-center mb-0.5 text-black">{stats.name}</span>
-                   <span className={`text-sm font-bold ${canAfford ? 'text-green-900' : 'text-red-900'}`}>${stats.cost}</span>
+                   <span className={`text-xs font-bold ${canAfford ? 'text-green-900' : 'text-red-900'}`}>${stats.cost}</span>
                 </button>
               )
           })}
+
+          <div className="w-full h-[2px] bg-gray-500 my-1"></div>
+
+          {/* Demolish Tool */}
+          <button
+              onClick={() => onSelectTool(gameState.selectedTool === 'DEMOLISH' ? null : 'DEMOLISH')}
+              className={`win95-btn p-1 flex flex-col items-center justify-center h-16 active:translate-y-[1px] relative shrink-0 transition-none
+                ${gameState.selectedTool === 'DEMOLISH' ? 'bg-red-200 border-inset' : 'bg-red-100'} 
+              `}
+          >
+              <div className="w-14 h-6 mb-1 border-2 border-black bg-red-600 text-white flex items-center justify-center text-xs">X</div>
+              <span className="leading-none text-base tracking-wide text-center text-red-900">DEMOLISH</span>
+          </button>
       </div>
 
       {/* Bottom Inspector Bar */}
@@ -118,6 +136,7 @@ const Controls: React.FC<ControlsProps> = ({ gameState, onSelectTool }) => {
                      <li><strong>Offices:</strong> Generate daily income.</li>
                      <li><strong>Condos:</strong> Increase population.</li>
                      <li><strong>Shops:</strong> High income, needs foot traffic.</li>
+                     <li><strong>Bulldozer:</strong> Remove misplaced rooms.</li>
                  </ul>
                  <div className="mt-3 pt-2 border-t border-gray-500 text-center text-gray-600 text-xs">
                      Tip: Watch queues! Long waits make people leave.

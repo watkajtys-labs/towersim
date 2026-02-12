@@ -1,5 +1,5 @@
 import React, { useRef, useMemo } from 'react';
-import { GameState, RoomType, ElevatorState, PersonState } from '../types';
+import { GameState, RoomType, ElevatorState, PersonState, ToolType, Room, Elevator } from '../types';
 import { CELL_WIDTH, FLOOR_HEIGHT_PX, TOWER_WIDTH_PX, ROOM_STATS, MAX_FLOORS } from '../constants';
 import { isValidPlacement } from '../utils/gameLogic';
 
@@ -163,22 +163,49 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
       // 4. LOBBY
       if (type === RoomType.LOBBY) {
            return {
-               backgroundColor: color,
-               backgroundImage: 'linear-gradient(45deg, #ccc 25%, transparent 25%, transparent 75%, #ccc 75%, #ccc)',
-               backgroundSize: '20px 20px',
-               backgroundPosition: '0 0, 10px 10px'
+               backgroundColor: '#8C7B6C', // Warm gray/beige stone
+               borderTop: '2px solid #5C4B3C',
+               borderBottom: '6px solid #2C1B0C', // Dark floor strip
+               boxShadow: 'inset 0 5px 15px rgba(0,0,0,0.3)',
            }
       }
 
       return { backgroundColor: color };
   };
 
-  // Ghost Validity Logic
+  // Ghost Validity & Demolish Targeting Logic
   let ghostValid = false;
+  let ghostReason = "";
+  let demolishTarget: Room | Elevator | undefined = undefined;
+  
   if (gameState.selectedTool && hoverX >= 0 && hoverY > 0) {
-      const check = isValidPlacement(gameState, hoverX, hoverY, gameState.selectedTool);
-      ghostValid = check.valid;
+      if (gameState.selectedTool === 'DEMOLISH') {
+          // Identify what we are hovering over
+          const roomHere = gameState.rooms.find(r => 
+            r.floor === hoverY && hoverX >= r.x && hoverX < r.x + r.width
+          );
+          
+          const elevatorHere = gameState.elevators.find(e => {
+            const width = ROOM_STATS[RoomType.ELEVATOR_SHAFT].width;
+            const eX = Math.floor(e.x / CELL_WIDTH);
+            return hoverY >= e.minFloor && hoverY <= e.maxFloor &&
+                   hoverX >= eX && hoverX < eX + width;
+          });
+
+          if (roomHere) demolishTarget = roomHere;
+          if (elevatorHere) demolishTarget = elevatorHere;
+          
+          ghostValid = !!demolishTarget;
+      } else {
+          // Building logic
+          const check = isValidPlacement(gameState, hoverX, hoverY, gameState.selectedTool);
+          ghostValid = check.valid;
+          ghostReason = check.reason || "";
+      }
   }
+
+  // --- GRID BACKGROUND PATTERN ---
+  const gridStyle = {}; // Grid removed
 
   return (
     <div 
@@ -188,7 +215,7 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
        <div 
         ref={containerRef}
         className="relative mx-auto bg-transparent overflow-hidden"
-        style={{ width: TOWER_WIDTH_PX, height: totalHeight }}
+        style={{ width: TOWER_WIDTH_PX, height: totalHeight, ...gridStyle }}
         onMouseMove={handleMouseMove}
         onClick={handleClick}
         onMouseLeave={() => setHover(-1, -1)}
@@ -279,12 +306,68 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
                         </div>
                      </>
                  )}
+                 
+                 {/* 4. LOBBY: Decor & Structure */}
+                 {room.type === RoomType.LOBBY && (
+                     <>
+                         {/* Pillars overlay */}
+                         <div className="absolute inset-0 w-full h-full pointer-events-none"
+                            style={{
+                                backgroundImage: `
+                                    linear-gradient(90deg, 
+                                        rgba(0,0,0,0.2) 0px, 
+                                        rgba(0,0,0,0.2) 2px, 
+                                        transparent 2px
+                                    )
+                                `,
+                                backgroundSize: `${CELL_WIDTH * 2}px 100%` // Pillar every 80px (2 cells)
+                            }}
+                         />
+                         
+                         {/* Layout Container */}
+                         <div className="absolute inset-0 flex items-end justify-between px-10 pb-[6px]">
+                             
+                             {/* Left Wing Entrances */}
+                             <div className="flex gap-8">
+                                 {[1,2,3].map(i => (
+                                     <div key={`l-${i}`} className="w-10 h-8 bg-[#222] border-x border-t border-[#444] flex relative group">
+                                         <div className="w-1/2 h-full border-r border-[#444]/50 bg-blue-500/10"></div>
+                                         <div className="w-1/2 h-full bg-blue-500/10"></div>
+                                         <div className="absolute -top-3 w-full text-center text-[8px] text-white/30">EXIT</div>
+                                     </div>
+                                 ))}
+                             </div>
+
+                             {/* Center Concierge */}
+                             <div className="flex flex-col items-center">
+                                 <div className="bg-[#4a3b30] text-[8px] text-[#dacbb0] px-1 rounded-t-sm tracking-widest mb-[1px]">CONCIERGE</div>
+                                 <div className="w-24 h-4 bg-[#5c4b3c] border-t-2 border-[#7c6b5c] relative shadow-md">
+                                     {/* Receptionist */}
+                                     <div className="absolute bottom-2 left-1/2 -translate-x-1/2 w-3 h-3 bg-red-900 rounded-full"></div>
+                                 </div>
+                             </div>
+
+                             {/* Right Wing Entrances */}
+                             <div className="flex gap-8">
+                                 {[1,2,3].map(i => (
+                                     <div key={`r-${i}`} className="w-10 h-8 bg-[#222] border-x border-t border-[#444] flex relative group">
+                                         <div className="w-1/2 h-full border-r border-[#444]/50 bg-blue-500/10"></div>
+                                         <div className="w-1/2 h-full bg-blue-500/10"></div>
+                                         <div className="absolute -top-3 w-full text-center text-[8px] text-white/30">EXIT</div>
+                                     </div>
+                                 ))}
+                             </div>
+                         </div>
+                     </>
+                 )}
 
                  {/* Room Label */}
-                 <span className={`font-bold px-1 rounded shadow-sm text-xs drop-shadow-md z-10 transition-colors duration-1000 
-                    ${isOccupied ? 'bg-white/40 text-black' : 'bg-black/40 text-white/40'}`}>
-                    {ROOM_STATS[room.type].name}
-                 </span>
+                 {room.type !== RoomType.LOBBY && (
+                     <span className={`font-bold px-1 rounded shadow-sm text-xs drop-shadow-md z-10 transition-colors duration-1000 
+                        ${isOccupied ? 'bg-white/40 text-black' : 'bg-black/40 text-white/40'}`}>
+                        {ROOM_STATS[room.type].name}
+                     </span>
+                 )}
                </div>
              );
           })}
@@ -297,13 +380,14 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
              
              // Calculate all floors this shaft covers
              const coveredFloors = Array.from({length: ev.maxFloor - ev.minFloor + 1}, (_, i) => ev.minFloor + i);
+             const shaftWidthPx = ROOM_STATS[RoomType.ELEVATOR_SHAFT].width * CELL_WIDTH;
 
              return (
                <div key={ev.id} className="absolute pointer-events-none z-10"
                 style={{
                   left: ev.x, // x is already pixel coord from shaft placement
                   bottom: bottomPos,
-                  width: ROOM_STATS[RoomType.ELEVATOR_SHAFT].width * CELL_WIDTH,
+                  width: shaftWidthPx,
                   height: shaftHeight,
                 }}
                >
@@ -321,9 +405,13 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
                         </span>
                      </div>
                  ))}
+
+                 {/* CABLES - SIDE CABLES ONLY (Center removed) */}
+                 <div className="absolute left-1/3 top-0 bottom-0 w-[1px] bg-black/20 z-0"></div>
+                 <div className="absolute right-1/3 top-0 bottom-0 w-[1px] bg-black/20 z-0"></div>
                  
                  {/* Car */}
-                 <div className="absolute w-[34px] h-[36px] bg-[#902e2e] border border-black left-1/2 -translate-x-1/2 transition-none shadow-sm z-30"
+                 <div className="absolute w-[34px] h-[36px] bg-[#902e2e] border border-black left-1/2 -translate-x-1/2 transition-none shadow-md z-30"
                     style={{
                       bottom: ev.currentY - bottomPos + 2 // Relative to shaft bottom
                     }}
@@ -397,20 +485,65 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
           
           {/* Placement Ghost */}
           {gameState.selectedTool && hoverX >= 0 && hoverY > 0 && (
-             <div 
-               className={`absolute pointer-events-none border-2 z-50 transition-colors duration-100 flex items-center justify-center
-                  ${ghostValid ? 'bg-green-500/50 border-green-200' : 'bg-red-500/50 border-red-200'}
-               `}
-               style={{
-                  left: hoverX * CELL_WIDTH,
-                  bottom: (hoverY - 1) * FLOOR_HEIGHT_PX,
-                  width: ROOM_STATS[gameState.selectedTool].width * CELL_WIDTH,
-                  height: FLOOR_HEIGHT_PX,
-               }}
-             >
-                {/* Visual indicator for invalid placement */}
-                {!ghostValid && <span className="text-white font-bold drop-shadow-md text-xl">X</span>}
-             </div>
+            gameState.selectedTool === 'DEMOLISH' ? (
+                demolishTarget ? (
+                   // DEMOLISH TARGET HIGHLIGHT (Full size)
+                   <div 
+                    className="absolute z-50 pointer-events-none bg-red-600/50 border-4 border-red-600 animate-pulse flex items-center justify-center"
+                    style={{
+                        // Determine positioning based on what we are targeting
+                        left: 'width' in demolishTarget 
+                            ? (demolishTarget as Room).x * CELL_WIDTH // Room
+                            : (demolishTarget as Elevator).x,          // Elevator (already px)
+                        
+                        bottom: 'minFloor' in demolishTarget
+                            ? ((demolishTarget as Elevator).minFloor - 1) * FLOOR_HEIGHT_PX // Elevator
+                            : ((demolishTarget as Room).floor - 1) * FLOOR_HEIGHT_PX,       // Room
+                        
+                        width: 'width' in demolishTarget
+                            ? (demolishTarget as Room).width * CELL_WIDTH 
+                            : ROOM_STATS[RoomType.ELEVATOR_SHAFT].width * CELL_WIDTH,
+                        
+                        height: 'maxFloor' in demolishTarget
+                            ? ((demolishTarget as Elevator).maxFloor - (demolishTarget as Elevator).minFloor + 1) * FLOOR_HEIGHT_PX
+                            : FLOOR_HEIGHT_PX
+                    }}
+                   >
+                       <span className="text-white font-bold drop-shadow-md text-xl bg-black/50 px-2 rounded">DEMOLISH</span>
+                   </div>
+                ) : (
+                    // Demolish Cursor (Nothing targeted)
+                    <div 
+                      className={`absolute pointer-events-none border-2 border-dashed border-red-500 z-50 flex items-center justify-center opacity-50`}
+                      style={{
+                        left: hoverX * CELL_WIDTH,
+                        bottom: (hoverY - 1) * FLOOR_HEIGHT_PX,
+                        width: CELL_WIDTH,
+                        height: FLOOR_HEIGHT_PX,
+                      }}
+                    >
+                    </div>
+                )
+            ) : (
+                // Build Ghost
+                <div 
+                  className={`absolute pointer-events-none border-2 z-50 transition-colors duration-100 flex items-center justify-center
+                    ${ghostValid ? 'opacity-80' : 'opacity-60 bg-red-500/50 border-red-200'}
+                  `}
+                  style={{
+                      left: hoverX * CELL_WIDTH,
+                      bottom: (hoverY - 1) * FLOOR_HEIGHT_PX,
+                      width: ROOM_STATS[gameState.selectedTool as RoomType].width * CELL_WIDTH,
+                      height: FLOOR_HEIGHT_PX,
+                      backgroundColor: ghostValid ? ROOM_STATS[gameState.selectedTool as RoomType].color : undefined,
+                      borderStyle: ghostValid ? 'solid' : 'dashed'
+                  }}
+                >
+                    {/* Visual indicator for invalid placement */}
+                    {!ghostValid && <span className="text-white font-bold drop-shadow-md text-xs p-1 text-center bg-black/50">{ghostReason}</span>}
+                    {ghostValid && <span className="text-black/50 font-bold">{ROOM_STATS[gameState.selectedTool as RoomType].name}</span>}
+                </div>
+            )
           )}
 
        </div>

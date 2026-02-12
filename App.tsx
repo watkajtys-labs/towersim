@@ -4,7 +4,8 @@ import {
   RoomType, 
   ElevatorState, 
   Room, 
-  Elevator 
+  Elevator,
+  ToolType
 } from './types';
 import { 
   CELL_WIDTH, 
@@ -70,7 +71,37 @@ const App: React.FC = () => {
     const { selectedTool, money, rooms, elevators } = gameState;
     if (!selectedTool) return;
 
-    const stats = ROOM_STATS[selectedTool];
+    // --- DEMOLISH LOGIC ---
+    if (selectedTool === 'DEMOLISH') {
+        const roomToRemove = rooms.find(r => 
+          r.floor === floor && x >= r.x && x < r.x + r.width && r.type !== RoomType.LOBBY
+        );
+        
+        const elevatorToRemove = elevators.find(e => 
+          floor >= e.minFloor && floor <= e.maxFloor &&
+          x >= (e.x / CELL_WIDTH) && x < (e.x / CELL_WIDTH) + ROOM_STATS[RoomType.ELEVATOR_SHAFT].width
+        );
+
+        if (roomToRemove) {
+             setGameState(prev => ({
+                 ...prev,
+                 rooms: prev.rooms.filter(r => r.id !== roomToRemove.id),
+                 money: prev.money + Math.floor(ROOM_STATS[roomToRemove.type].cost * 0.5) // Refund 50%
+             }));
+        } else if (elevatorToRemove) {
+            // Remove entire elevator shaft for now (simplifies complex split logic)
+             setGameState(prev => ({
+                 ...prev,
+                 elevators: prev.elevators.filter(e => e.id !== elevatorToRemove.id),
+                 money: prev.money + 500 // Flat refund for shaft
+             }));
+        }
+        return;
+    }
+
+    // --- BUILD LOGIC ---
+    const toolType = selectedTool as RoomType;
+    const stats = ROOM_STATS[toolType];
     if (money < stats.cost) return;
 
     // Strict Validation Check
@@ -88,7 +119,7 @@ const App: React.FC = () => {
     let newRooms = [...rooms];
     let newElevators = [...elevators];
 
-    if (selectedTool === RoomType.ELEVATOR_SHAFT) {
+    if (toolType === RoomType.ELEVATOR_SHAFT) {
         // Special logic for elevators
         // Check if there is an elevator shaft directly below or above to extend
         const existingShaft = elevators.find(e => Math.abs(e.x - (proposedX * CELL_WIDTH)) < 5);
@@ -128,7 +159,7 @@ const App: React.FC = () => {
         // Standard Room
         const newRoom: Room = {
             id: `room-${Date.now()}`,
-            type: selectedTool,
+            type: toolType,
             floor,
             x: proposedX,
             width: proposedWidth,
@@ -146,14 +177,18 @@ const App: React.FC = () => {
         rooms: newRooms,
         elevators: newElevators,
         floorsCount: maxRoomFloor,
-        // Deselect tool to prevent accidental spam
-        selectedTool: prev.selectedTool // keep selected for ease of building
+        // Keep tool selected for rapid building
+        selectedTool: prev.selectedTool
     }));
   };
 
   const setHover = useCallback((x: number, y: number) => {
     setHoverGrid({x, y});
   }, []);
+
+  const handleSelectTool = (tool: ToolType | null) => {
+      setGameState(prev => ({...prev, selectedTool: tool}));
+  };
 
   return (
     <div className="flex flex-col h-screen w-screen bg-[#404040]">
@@ -179,7 +214,7 @@ const App: React.FC = () => {
 
       <Controls 
         gameState={gameState} 
-        onSelectTool={(tool) => setGameState(prev => ({...prev, selectedTool: tool}))} 
+        onSelectTool={handleSelectTool} 
       />
     </div>
   );
