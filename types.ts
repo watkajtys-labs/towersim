@@ -47,9 +47,11 @@ export interface Person {
   state: PersonState;
   stateTimer: number; // For waiting/working durations
   elevatorId?: string; // If riding
-  color: string;
+  color: string; // Current display color (changes with stress)
+  baseColor: string; // Original shirt color
   destinationRoomId?: string;
   waitingAtShaftId?: string; // Which shaft are they queuing for specifically
+  waitingTick: number; // How long have they been waiting for an elevator
 }
 
 export interface Elevator {

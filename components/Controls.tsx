@@ -66,8 +66,8 @@ const Controls: React.FC<ControlsProps> = ({ gameState, onSelectTool }) => {
       </div>
 
       {/* Left Sidebar - Tools */}
-      <div className="fixed top-10 left-0 bottom-8 w-40 bg-[#c0c0c0] border-r-2 border-white border-t-2 border-t-white/50 flex flex-col p-2 gap-3 z-50 font-['VT323'] select-none shadow-xl overflow-y-auto">
-           <div className="bg-[#000080] text-white px-1 text-center text-xl mb-1 shadow-sm border border-black/20">TOOLS</div>
+      <div className="fixed top-10 left-0 bottom-8 w-20 bg-[#c0c0c0] border-r-2 border-white border-t-2 border-t-white/50 flex flex-col p-1 gap-2 z-50 font-['VT323'] select-none shadow-xl overflow-y-auto">
+           <div className="bg-[#000080] text-white px-1 text-center text-sm mb-1 shadow-sm border border-black/20">TOOLS</div>
            {Object.values(RoomType).map((type) => {
               if (type === RoomType.LOBBY) return null;
               const stats = ROOM_STATS[type];
@@ -79,14 +79,14 @@ const Controls: React.FC<ControlsProps> = ({ gameState, onSelectTool }) => {
                   key={type}
                   onClick={() => canAfford && onSelectTool(isSelected ? null : type)}
                   disabled={!canAfford}
-                  className={`win95-btn p-2 flex flex-col items-center justify-center h-24 active:translate-y-[1px] relative shrink-0 transition-none
+                  className={`win95-btn p-1 flex flex-col items-center justify-center h-20 active:translate-y-[1px] relative shrink-0 transition-none
                     ${isSelected ? 'bg-white border-inset' : ''} 
                     ${!canAfford ? 'opacity-50 grayscale cursor-not-allowed' : ''}
                   `}
                 >
-                   <div className="w-16 h-6 mb-2 border-2 border-black/50 shadow-sm" style={{backgroundColor: stats.color}}></div>
-                   <span className="leading-none text-xl tracking-wide text-center mb-1 text-black">{stats.name}</span>
-                   <span className={`text-lg font-bold ${canAfford ? 'text-green-900' : 'text-red-900'}`}>${stats.cost}</span>
+                   <div className="w-14 h-5 mb-1 border-2 border-black/50 shadow-sm" style={{backgroundColor: stats.color}}></div>
+                   <span className="leading-none text-base tracking-wide text-center mb-0.5 text-black">{stats.name}</span>
+                   <span className={`text-sm font-bold ${canAfford ? 'text-green-900' : 'text-red-900'}`}>${stats.cost}</span>
                 </button>
               )
           })}

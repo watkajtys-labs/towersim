@@ -14,13 +14,38 @@ import {
   CELL_WIDTH,
   WORK_TIME,
   ROOM_STATS,
-  ELEVATOR_RETURN_TICKS
+  ELEVATOR_RETURN_TICKS,
+  TOWER_WIDTH_CELLS,
+  MAX_FLOORS,
+  GROUND_FLOOR
 } from '../constants';
 
 // --- HELPERS ---
 
 const isAtTarget = (current: number, target: number, speed: number) => {
   return Math.abs(current - target) <= speed;
+};
+
+// Simple hex lerp function for stress color
+const lerpColor = (color1: string, color2: string, factor: number): string => {
+    const r1 = parseInt(color1.substring(1, 3), 16);
+    const g1 = parseInt(color1.substring(3, 5), 16);
+    const b1 = parseInt(color1.substring(5, 7), 16);
+
+    const r2 = parseInt(color2.substring(1, 3), 16);
+    const g2 = parseInt(color2.substring(3, 5), 16);
+    const b2 = parseInt(color2.substring(5, 7), 16);
+
+    const r = Math.round(r1 + (r2 - r1) * factor);
+    const g = Math.round(g1 + (g2 - g1) * factor);
+    const b = Math.round(b1 + (b2 - b1) * factor);
+
+    const toHex = (n: number) => {
+        const h = Math.min(255, Math.max(0, n)).toString(16);
+        return h.length === 1 ? '0' + h : h;
+    };
+
+    return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 };
 
 /**
@@ -54,6 +79,83 @@ const getActiveRequests = (ev: Elevator, allPeople: Person[]): Set<number> => {
   return requests;
 };
 
+export const isValidPlacement = (
+  state: GameState, 
+  x: number, 
+  floor: number, 
+  type: RoomType
+): { valid: boolean; reason?: string } => {
+  const stats = ROOM_STATS[type];
+  const width = stats.width;
+
+  // 1. Boundary Check
+  if (x < 0 || x + width > TOWER_WIDTH_CELLS) {
+    return { valid: false, reason: "Out of bounds" };
+  }
+  if (floor < 1 || floor > MAX_FLOORS) {
+    return { valid: false, reason: "Invalid floor" };
+  }
+
+  // 2. Collision Check (Same Floor)
+  // Check against Rooms
+  const roomCollision = state.rooms.find(r => 
+    r.floor === floor && 
+    !(x + width <= r.x || x >= r.x + r.width)
+  );
+  
+  // Allow elevators to overlap rooms (e.g. Lobby or building 'atop' units)
+  if (roomCollision && type !== RoomType.ELEVATOR_SHAFT) {
+     return { valid: false, reason: "Obstructed by room" };
+  }
+
+  // Check against Elevators
+  const elevCollision = state.elevators.find(e => 
+    floor >= e.minFloor && floor <= e.maxFloor &&
+    // Approximate collision for elevators (shafts are usually 1-2 width)
+    !(x + width <= (e.x / CELL_WIDTH) || x >= (e.x / CELL_WIDTH) + ROOM_STATS[RoomType.ELEVATOR_SHAFT].width)
+  );
+  if (elevCollision) {
+    // Exception: If we are placing an elevator on an elevator, we might be extending it (handled in App logic)
+    // But generally, collision is bad.
+    // If placing elevator, we allow overlap if it matches the X exactly (extension logic handled in action)
+    if (type === RoomType.ELEVATOR_SHAFT && Math.abs((elevCollision.x / CELL_WIDTH) - x) < 0.1) {
+       // This counts as valid extension overlap
+    } else {
+       return { valid: false, reason: "Obstructed by elevator" };
+    }
+  }
+
+  // 3. Support Check (The "Base" Rule)
+  // Everything must be built on the ground or on top of another solid room.
+  if (floor > 1) {
+      const floorBelow = floor - 1;
+      
+      if (type === RoomType.ELEVATOR_SHAFT) {
+          // Elevators can start anywhere (skylobbies) or be extensions.
+          // We rely on the App.tsx logic to merge them into existing shafts if they overlap.
+          // No support check needed below.
+          return { valid: true };
+      } else {
+          // Room Logic: Must be fully supported by rooms below.
+          // Elevators do NOT provide structural support for rooms (they are empty shafts).
+          
+          // We need to check every cell from x to x + width - 1
+          for (let checkX = x; checkX < x + width; checkX++) {
+              const hasSupport = state.rooms.some(r => 
+                  r.floor === floorBelow && 
+                  checkX >= r.x && checkX < r.x + r.width
+              );
+              
+              if (!hasSupport) {
+                  return { valid: false, reason: "Must be built on a base (no overhangs)" };
+              }
+          }
+      }
+  }
+
+  return { valid: true };
+};
+
 // --- MAIN LOOP ---
 
 export const tickGame = (state: GameState): GameState => {
@@ -77,22 +179,35 @@ export const tickGame = (state: GameState): GameState => {
 
   // 2. Queue & Visuals
   // Arrange people in neat lines next to elevators
+  // Queue Key: shaftId_floorNumber (to ensure distinct queues per floor)
   const queues: Record<string, Person[]> = {};
+  
   newState.people.forEach(p => {
-    if (p.state === PersonState.WAITING_FOR_ELEVATOR && p.waitingAtShaftId) {
-        if (!queues[p.waitingAtShaftId]) queues[p.waitingAtShaftId] = [];
-        queues[p.waitingAtShaftId].push(p);
+    // Include both those waiting AND those walking to the elevator in the queue
+    // This allows people to 'reserve' their spot in line and visualizes the queue properly before they even arrive
+    if ((p.state === PersonState.WAITING_FOR_ELEVATOR || p.state === PersonState.WALKING_TO_ELEVATOR) && p.waitingAtShaftId) {
+        const key = `${p.waitingAtShaftId}_${p.floor}`;
+        if (!queues[key]) queues[key] = [];
+        queues[key].push(p);
     }
   });
 
-  Object.keys(queues).forEach(key => {
-      const queue = queues[key];
-      const shaft = newState.elevators.find(e => e.id === key);
+  Object.entries(queues).forEach(([key, queue]) => {
+      const [shaftId] = key.split('_');
+      const shaft = newState.elevators.find(e => e.id === shaftId);
+      
+      // Sort queue by arrival/waiting time so people don't swap places constantly
+      // People waiting longer should be at the front
+      queue.sort((a, b) => b.waitingTick - a.waitingTick);
+
       if (shaft) {
          const shaftWidth = ROOM_STATS[RoomType.ELEVATOR_SHAFT].width * CELL_WIDTH;
+         // Queue starts to the right of the shaft
          const startX = shaft.x + shaftWidth + 5;
+         
          queue.forEach((p, index) => {
-             p.targetX = startX + (index * 12); // Tighter spacing
+             // Assign target slot in the line
+             p.targetX = startX + (index * 12); // 12px spacing per person
          });
       }
   });
@@ -154,11 +269,17 @@ function updateElevator(ev: Elevator, allPeople: Person[]): Elevator {
           // IDLE RETURN LOGIC
           ev.idleTimer++;
 
-          const validReturnFloor = (ev.returnFloor >= ev.minFloor && ev.returnFloor <= ev.maxFloor) ? ev.returnFloor : ev.minFloor;
+          // Return floor logic: 
+          // Default to Lobby (1) if within range, otherwise minFloor (bottom of shaft)
+          const validReturnFloor = (ev.returnFloor >= ev.minFloor && ev.returnFloor <= ev.maxFloor) 
+            ? ev.returnFloor 
+            : ev.minFloor;
           
           if (ev.idleTimer > ELEVATOR_RETURN_TICKS && ev.floor !== validReturnFloor) {
               // Time to go home
-              ev.targetFloors.push(validReturnFloor);
+              if (!ev.targetFloors.includes(validReturnFloor)) {
+                ev.targetFloors.push(validReturnFloor);
+              }
               ev.direction = validReturnFloor > ev.floor ? 'UP' : 'DOWN';
               ev.state = ElevatorState.MOVING;
               ev.idleTimer = 0;
@@ -283,8 +404,25 @@ function updateElevator(ev: Elevator, allPeople: Person[]): Elevator {
 // --- PERSON LOGIC ---
 
 function updatePerson(p: Person, state: GameState): Person {
-  // 1. Movement logic (Walking)
-  if ([PersonState.WALKING_TO_ELEVATOR, PersonState.WALKING_TO_ROOM, PersonState.LEAVING].includes(p.state)) {
+  // 0. Update Patience/Stress Color
+  if (p.state === PersonState.WAITING_FOR_ELEVATOR) {
+      p.waitingTick++;
+      const MAX_PATIENCE = 1500; // ~45 seconds
+      const stressFactor = Math.min(1, p.waitingTick / MAX_PATIENCE);
+      // Gradually turn red
+      p.color = lerpColor(p.baseColor, '#FF0000', stressFactor);
+  } else {
+      // Recovery logic? Or just stay stressed? 
+      // Usually once they get on, they are happy.
+      if (p.color !== p.baseColor && p.state !== PersonState.LEAVING) {
+          p.color = p.baseColor;
+          p.waitingTick = 0;
+      }
+  }
+
+  // 1. Movement logic (Walking / Wandering)
+  // Included WORKING in the movement update so they can wander in rooms
+  if ([PersonState.WALKING_TO_ELEVATOR, PersonState.WALKING_TO_ROOM, PersonState.LEAVING, PersonState.WORKING].includes(p.state)) {
     if (isAtTarget(p.x, p.targetX, PERSON_SPEED)) {
       p.x = p.targetX;
       
@@ -292,8 +430,19 @@ function updatePerson(p: Person, state: GameState): Person {
       if (p.state === PersonState.WALKING_TO_ELEVATOR) {
         p.state = PersonState.WAITING_FOR_ELEVATOR;
       } else if (p.state === PersonState.WALKING_TO_ROOM) {
+        // Arrived at room door
         p.state = PersonState.WORKING;
+        // Randomize initial position inside room to avoid stacking at door
         p.stateTimer = WORK_TIME + Math.random() * 200;
+        // Find room and randomize initial spot
+        const room = state.rooms.find(r => r.id === p.destinationRoomId);
+        if (room) {
+           const minX = room.x * CELL_WIDTH + 10;
+           const maxX = (room.x + room.width) * CELL_WIDTH - 10;
+           p.targetX = minX + Math.random() * (maxX - minX);
+        }
+      } else if (p.state === PersonState.WORKING) {
+         // Reached a wander point inside room. Just chill until next random move logic fires.
       }
     } else {
       p.x += (p.x < p.targetX) ? PERSON_SPEED : -PERSON_SPEED;
@@ -370,6 +519,7 @@ function updatePerson(p: Person, state: GameState): Person {
                   const room = state.rooms.find(r => r.id === p.destinationRoomId);
                   if (room) {
                       p.state = PersonState.WALKING_TO_ROOM;
+                      // Target the door initially (assumed left side + 20)
                       p.targetX = (room.x * CELL_WIDTH) + 20;
                   } else {
                       // Destination gone? Leave.
@@ -389,9 +539,20 @@ function updatePerson(p: Person, state: GameState): Person {
       }
   }
 
-  // 4. Working Logic
+  // 4. Working / Activity Logic
   if (p.state === PersonState.WORKING) {
       p.stateTimer--;
+
+      // Wandering inside room
+      if (Math.random() < 0.02) { // 2% chance per tick to wander
+         const room = state.rooms.find(r => r.id === p.destinationRoomId);
+         if (room) {
+            const minX = room.x * CELL_WIDTH + 10;
+            const maxX = (room.x + room.width) * CELL_WIDTH - 10;
+            p.targetX = minX + Math.random() * (maxX - minX);
+         }
+      }
+
       if (p.stateTimer <= 0) {
           // Go home
           p.state = PersonState.WALKING_TO_ELEVATOR;
@@ -450,17 +611,22 @@ function spawnPerson(state: GameState) {
   
   if (!elevatorShaft) return; 
 
+  const baseColor = ROOM_STATS[targetRoom.type].color;
+
   const newPerson: Person = {
     id: `p-${Date.now()}-${Math.random()}`,
     floor: 1,
-    x: 0,
+    // Start off-screen left to avoid "stuck person" look
+    x: -100,
     targetFloor: targetRoom.floor,
     waitingAtShaftId: elevatorShaft.id,
     targetX: elevatorShaft.x + 50,
     state: PersonState.WALKING_TO_ELEVATOR,
     stateTimer: 0,
-    color: ROOM_STATS[targetRoom.type].color, 
-    destinationRoomId: targetRoom.id
+    color: baseColor,
+    baseColor: baseColor,
+    destinationRoomId: targetRoom.id,
+    waitingTick: 0
   };
   
   state.people.push(newPerson);

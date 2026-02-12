@@ -1,6 +1,7 @@
-import React, { useRef } from 'react';
+import React, { useRef, useMemo } from 'react';
 import { GameState, RoomType, ElevatorState, PersonState } from '../types';
 import { CELL_WIDTH, FLOOR_HEIGHT_PX, TOWER_WIDTH_PX, ROOM_STATS, MAX_FLOORS } from '../constants';
+import { isValidPlacement } from '../utils/gameLogic';
 
 interface TowerViewProps {
   gameState: GameState;
@@ -14,6 +15,17 @@ interface TowerViewProps {
 const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, hoverY, setHover, officeTexture }) => {
   const containerRef = useRef<HTMLDivElement>(null);
 
+  // Performance: Create a set of occupied room IDs for O(1) lookup during render
+  const occupiedRoomIds = useMemo(() => {
+    const ids = new Set<string>();
+    gameState.people.forEach(p => {
+        if (p.state === PersonState.WORKING && p.destinationRoomId) {
+            ids.add(p.destinationRoomId);
+        }
+    });
+    return ids;
+  }, [gameState.people]);
+
   // Convert pixel coordinate to grid coordinate
   const handleMouseMove = (e: React.MouseEvent) => {
     if (!containerRef.current) return;
@@ -25,7 +37,6 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
     const gridX = Math.floor(x / CELL_WIDTH);
     
     // Calculate Floor
-    // Total height = MAX_FLOORS * FLOOR_HEIGHT_PX
     const totalHeight = MAX_FLOORS * FLOOR_HEIGHT_PX;
     const floorIndex = Math.floor((totalHeight - y) / FLOOR_HEIGHT_PX);
     const floor = floorIndex + 1; // 1-based
@@ -44,30 +55,26 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
   // --- SKY & AMBIANCE LOGIC ---
 
   const getCurrentHourFloat = () => {
-    // Smooth hour based on ticks (100 ticks per hour)
     return gameState.hour + (gameState.time % 100) / 100;
   };
 
   const getSkyGradient = (currentHour: number) => {
-    // Define Sky Palette Keyframes
-    // t: Top Color [r,g,b], b: Bottom Color [r,g,b]
     const stops = [
-        { h: 0, t: [0, 0, 10], b: [0, 0, 30] },        // Deep Night
-        { h: 4, t: [0, 0, 20], b: [10, 10, 50] },      // Night fading
-        { h: 5, t: [10, 20, 60], b: [120, 60, 60] },   // Dawn start
-        { h: 6, t: [40, 80, 140], b: [255, 140, 80] }, // Sunrise Orange
-        { h: 7, t: [70, 130, 200], b: [255, 200, 120] },// Golden Hour
-        { h: 9, t: [100, 180, 255], b: [200, 230, 255] }, // Day Bright
-        { h: 16, t: [100, 180, 255], b: [200, 230, 255] }, // Day Hold
-        { h: 17, t: [80, 140, 210], b: [255, 210, 100] }, // Late Afternoon
-        { h: 18, t: [50, 70, 140], b: [255, 120, 60] },   // Sunset Red
-        { h: 19, t: [30, 40, 90], b: [160, 60, 60] },     // Dusk Purple
-        { h: 20, t: [15, 20, 50], b: [60, 30, 50] },      // Twilight
-        { h: 22, t: [0, 0, 10], b: [0, 0, 30] },          // Night
-        { h: 24, t: [0, 0, 10], b: [0, 0, 30] },          // Wrap
+        { h: 0, t: [0, 0, 10], b: [0, 0, 30] },        
+        { h: 4, t: [0, 0, 20], b: [10, 10, 50] },      
+        { h: 5, t: [10, 20, 60], b: [120, 60, 60] },   
+        { h: 6, t: [40, 80, 140], b: [255, 140, 80] }, 
+        { h: 7, t: [70, 130, 200], b: [255, 200, 120] },
+        { h: 9, t: [100, 180, 255], b: [200, 230, 255] }, 
+        { h: 16, t: [100, 180, 255], b: [200, 230, 255] }, 
+        { h: 17, t: [80, 140, 210], b: [255, 210, 100] }, 
+        { h: 18, t: [50, 70, 140], b: [255, 120, 60] },   
+        { h: 19, t: [30, 40, 90], b: [160, 60, 60] },     
+        { h: 20, t: [15, 20, 50], b: [60, 30, 50] },      
+        { h: 22, t: [0, 0, 10], b: [0, 0, 30] },          
+        { h: 24, t: [0, 0, 10], b: [0, 0, 30] },          
     ];
 
-    // Find current segment
     let start = stops[0];
     let end = stops[stops.length - 1];
     
@@ -79,7 +86,6 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
         }
     }
 
-    // Interpolate
     const range = end.h - start.h;
     const progress = (currentHour - start.h) / range;
     
@@ -91,19 +97,9 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
   };
 
   const getStarOpacity = (currentHour: number) => {
-    // Night: 22 to 4 (Full Stars)
     if (currentHour >= 22 || currentHour < 4) return 0.7;
-    
-    // Dawn Fade: 4 to 6
-    if (currentHour >= 4 && currentHour < 6) {
-        return 0.7 * (1 - (currentHour - 4) / 2);
-    }
-    
-    // Dusk Fade In: 20 to 22
-    if (currentHour >= 20 && currentHour < 22) {
-        return 0.7 * ((currentHour - 20) / 2);
-    }
-    
+    if (currentHour >= 4 && currentHour < 6) return 0.7 * (1 - (currentHour - 4) / 2);
+    if (currentHour >= 20 && currentHour < 22) return 0.7 * ((currentHour - 20) / 2);
     return 0;
   };
 
@@ -113,38 +109,58 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
 
   // --- RENDER HELPERS ---
 
-  const getRoomStyle = (type: RoomType, color: string) => {
-      // Use AI Texture if available for Office
-      if (type === RoomType.OFFICE && officeTexture) {
-          return {
-              backgroundImage: `url(${officeTexture})`,
-              backgroundSize: 'contain', // Or cover, depending on generation aspect ratio
-              backgroundRepeat: 'repeat-x',
-              backgroundColor: color, // Fallback
-          };
+  const getRoomBaseStyle = (type: RoomType, color: string, isOccupied: boolean) => {
+      // 1. OFFICE
+      if (type === RoomType.OFFICE) {
+          if (isOccupied) {
+              return {
+                  backgroundColor: '#cceeff', // Lit window
+                  backgroundImage: `linear-gradient(#add8e6 1px, transparent 1px), linear-gradient(90deg, #add8e6 1px, transparent 1px)`,
+                  backgroundSize: '10px 20px',
+                  boxShadow: 'inset 0 0 10px rgba(255,255,255,0.5)'
+              };
+          } else {
+              return {
+                  backgroundColor: '#1a2a3a', // Dark window
+                  backgroundImage: `linear-gradient(#2a3a4a 1px, transparent 1px), linear-gradient(90deg, #2a3a4a 1px, transparent 1px)`,
+                  backgroundSize: '10px 20px',
+                  boxShadow: 'inset 0 0 10px rgba(0,0,0,0.8)'
+              };
+          }
       }
 
-      // Inline patterns for retro feel (Fallback)
-      if (type === RoomType.OFFICE) {
-          return {
-              backgroundColor: color,
-              backgroundImage: 'linear-gradient(90deg, rgba(255,255,255,0.2) 50%, transparent 50%), linear-gradient(rgba(255,255,255,0.2) 50%, transparent 50%)',
-              backgroundSize: '10px 10px'
-          };
-      }
+      // 2. CONDO
       if (type === RoomType.CONDO) {
-           return {
-              backgroundColor: color,
-              backgroundImage: 'radial-gradient(circle, rgba(255,255,255,0.4) 2px, transparent 2.5px)',
-              backgroundSize: '20px 20px'
-           };
-      }
-      if (type === RoomType.RETAIL) {
-           return {
-               backgroundColor: color,
-               backgroundImage: 'repeating-linear-gradient(45deg, rgba(0,0,0,0.05) 0px, rgba(0,0,0,0.05) 5px, transparent 5px, transparent 10px)'
+           if (isOccupied) {
+               return {
+                  backgroundColor: '#f0d0a0', // Warm light
+                  boxShadow: 'inset 0 0 15px rgba(255, 200, 100, 0.5)'
+               };
+           } else {
+               return {
+                  backgroundColor: '#3d2e24', // Lights out
+                  backgroundImage: 'none'
+               };
            }
       }
+
+      // 3. RETAIL
+      if (type === RoomType.RETAIL) {
+           if (isOccupied) {
+               return {
+                   backgroundColor: '#fff5f5',
+                   backgroundImage: 'repeating-linear-gradient(90deg, #ffe0e0 0px, #ffe0e0 20px, #fff5f5 20px, #fff5f5 40px)',
+                   boxShadow: 'inset 0 -2px 0 rgba(0,0,0,0.1)'
+               }
+           } else {
+               return {
+                   backgroundColor: '#2a1a1a', // Closed
+                   backgroundImage: 'repeating-linear-gradient(45deg, #1a0a0a 0px, #1a0a0a 10px, #2a1a1a 10px, #2a1a1a 20px)'
+               }
+           }
+      }
+
+      // 4. LOBBY
       if (type === RoomType.LOBBY) {
            return {
                backgroundColor: color,
@@ -153,8 +169,16 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
                backgroundPosition: '0 0, 10px 10px'
            }
       }
+
       return { backgroundColor: color };
   };
+
+  // Ghost Validity Logic
+  let ghostValid = false;
+  if (gameState.selectedTool && hoverX >= 0 && hoverY > 0) {
+      const check = isValidPlacement(gameState, hoverX, hoverY, gameState.selectedTool);
+      ghostValid = check.valid;
+  }
 
   return (
     <div 
@@ -163,7 +187,7 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
     >
        <div 
         ref={containerRef}
-        className="relative mx-auto bg-transparent"
+        className="relative mx-auto bg-transparent overflow-hidden"
         style={{ width: TOWER_WIDTH_PX, height: totalHeight }}
         onMouseMove={handleMouseMove}
         onClick={handleClick}
@@ -173,9 +197,12 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
           <div 
             className="absolute inset-0 pointer-events-none transition-opacity duration-1000" 
             style={{
-                backgroundImage: 'radial-gradient(white 1px, transparent 1px), radial-gradient(rgba(255,255,255,0.5) 1px, transparent 1px)', 
-                backgroundSize: '50px 50px, 30px 30px',
-                backgroundPosition: '0 0, 15px 15px',
+                backgroundImage: 
+                  'radial-gradient(rgba(255,255,255,0.9) 1px, transparent 1px), ' + 
+                  'radial-gradient(rgba(255,255,255,0.6) 1px, transparent 1px), ' + 
+                  'radial-gradient(rgba(255,255,255,0.4) 1px, transparent 1px)', 
+                backgroundSize: '433px 433px, 277px 277px, 167px 167px',
+                backgroundPosition: '0 0, 40px 70px, 100px 120px',
                 opacity: starOpacity
             }}
           />
@@ -183,31 +210,81 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
           {/* Ground */}
           <div className="absolute bottom-0 w-full h-[4px] bg-[#5a4d41] z-0" style={{bottom: -4}} />
 
-          {/* Grid Lines */}
-          <div className="absolute inset-0 pointer-events-none opacity-10" 
-               style={{ 
-                 backgroundImage: `linear-gradient(to right, #000 1px, transparent 1px), linear-gradient(to bottom, #000 1px, transparent 1px)`,
-                 backgroundSize: `${CELL_WIDTH}px ${FLOOR_HEIGHT_PX}px`
-               }} 
-          />
-
           {/* Rooms */}
           {gameState.rooms.map(room => {
              const bottomPos = (room.floor - 1) * FLOOR_HEIGHT_PX;
+             const isOccupied = occupiedRoomIds.has(room.id);
+
              return (
                <div
                  key={room.id}
-                 className="absolute border border-black box-border flex items-center justify-center text-[10px] overflow-hidden select-none"
+                 className="absolute border border-black box-border flex items-center justify-center text-[10px] overflow-hidden select-none transition-all duration-700"
                  style={{
                    left: room.x * CELL_WIDTH,
                    bottom: bottomPos,
                    width: room.width * CELL_WIDTH,
                    height: FLOOR_HEIGHT_PX,
-                   ...getRoomStyle(room.type, ROOM_STATS[room.type].color),
-                   boxShadow: 'inset 2px 2px 0px rgba(255,255,255,0.5), inset -2px -2px 0px rgba(0,0,0,0.2)'
+                   ...getRoomBaseStyle(room.type, ROOM_STATS[room.type].color, isOccupied),
                  }}
                >
-                 <span className="font-bold bg-white/50 px-1 rounded shadow-sm text-xs drop-shadow-md z-10">{ROOM_STATS[room.type].name}</span>
+                 {/* --- ABSTRACTED ACTIVITY LAYERS --- */}
+
+                 {/* 1. OFFICE: Silhouettes (Desks/Workers) */}
+                 {room.type === RoomType.OFFICE && isOccupied && (
+                    <div className="absolute bottom-0 w-full h-full flex items-end justify-around px-2 pb-[1px] opacity-70">
+                        {/* Randomized static silhouettes to look like busy desks */}
+                        <div className="w-2 h-3 bg-black/40 rounded-t-sm"></div>
+                        <div className="w-3 h-2 bg-black/30 rounded-t-sm"></div>
+                        <div className="w-2 h-4 bg-black/50 rounded-t-sm"></div>
+                    </div>
+                 )}
+
+                 {/* 2. CONDO: Silhouettes (Residents relaxing) + TV Flicker */}
+                 {room.type === RoomType.CONDO && isOccupied && (
+                     <>
+                        {/* TV Glow */}
+                        <div className="absolute inset-0 bg-blue-400/20 animate-pulse mix-blend-overlay pointer-events-none" style={{animationDuration: '3s'}}></div>
+                        
+                        {/* Silhouettes: 1 person standing, 1 sitting/couch */}
+                        <div className="absolute bottom-0 w-full h-full flex items-end justify-start px-4 pb-[1px] opacity-60 gap-4">
+                            {/* Couch/Person sitting */}
+                            <div className="w-4 h-2 bg-black/40 rounded-t-md"></div> 
+                            {/* Person standing near window/lamp */}
+                            <div className="w-2 h-5 bg-black/40 rounded-t-full"></div>
+                        </div>
+
+                         {/* Little lamp */}
+                         <div className="absolute bottom-2 right-4 w-1 h-1 bg-yellow-200 rounded-full shadow-[0_0_8px_4px_rgba(255,200,100,0.6)]"></div>
+                     </>
+                 )}
+
+                 {/* 3. RETAIL: Silhouettes (Shop counter + Shoppers) + Brightness */}
+                 {room.type === RoomType.RETAIL && isOccupied && (
+                     <>
+                        {/* Sign */}
+                         <div className="absolute top-1 right-2 w-8 h-2 bg-red-500/80 rounded-sm flex items-center justify-center">
+                             <div className="w-full h-[1px] bg-white/50 animate-pulse"></div>
+                         </div>
+                        
+                        {/* Silhouettes: Counter and Clerk */}
+                        <div className="absolute bottom-0 w-full h-full flex items-end justify-between px-3 pb-[1px] opacity-70">
+                             {/* Customer browsing */}
+                             <div className="w-2 h-4 bg-black/40 rounded-t-full mx-2"></div>
+                             
+                             {/* Counter + Clerk */}
+                             <div className="flex items-end">
+                                <div className="w-2 h-5 bg-black/50 rounded-t-full -mr-1 z-10"></div> {/* Clerk */}
+                                <div className="w-8 h-3 bg-black/30 rounded-t-sm"></div> {/* Counter */}
+                             </div>
+                        </div>
+                     </>
+                 )}
+
+                 {/* Room Label */}
+                 <span className={`font-bold px-1 rounded shadow-sm text-xs drop-shadow-md z-10 transition-colors duration-1000 
+                    ${isOccupied ? 'bg-white/40 text-black' : 'bg-black/40 text-white/40'}`}>
+                    {ROOM_STATS[room.type].name}
+                 </span>
                </div>
              );
           })}
@@ -283,10 +360,13 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
              )
           })}
 
-          {/* People */}
+          {/* People - Filtered so working people are invisible (handled by room visuals) */}
           {gameState.people.map(p => {
              // If inside elevator, don't render (they are now silhouettes inside the car)
              if (p.state === PersonState.RIDING_ELEVATOR) return null;
+             
+             // If working (inside room), don't render (we use "Abstracted Activity" layers above)
+             if (p.state === PersonState.WORKING) return null;
 
              const bottomPos = (p.floor - 1) * FLOOR_HEIGHT_PX;
              return (
@@ -307,10 +387,6 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
                   {/* Head */}
                   <div className="absolute -top-[5px] left-1/2 -translate-x-1/2 w-[6px] h-[6px] bg-[#ffdbac] rounded-full border border-black/30"></div>
                   
-                  {/* Waiting Indicator */}
-                  {p.state === PersonState.WAITING_FOR_ELEVATOR && (
-                      <div className="absolute -top-[14px] left-1/2 -translate-x-1/2 text-[10px] font-bold text-red-600 animate-bounce">!</div>
-                  )}
                   {/* Idle Indicator (Stuck) */}
                   {p.state === PersonState.IDLE && (
                       <div className="absolute -top-[14px] left-1/2 -translate-x-1/2 text-[10px] font-bold text-gray-600 animate-pulse">?</div>
@@ -322,15 +398,19 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
           {/* Placement Ghost */}
           {gameState.selectedTool && hoverX >= 0 && hoverY > 0 && (
              <div 
-               className="absolute opacity-70 pointer-events-none border-2 border-white z-50 animate-pulse"
+               className={`absolute pointer-events-none border-2 z-50 transition-colors duration-100 flex items-center justify-center
+                  ${ghostValid ? 'bg-green-500/50 border-green-200' : 'bg-red-500/50 border-red-200'}
+               `}
                style={{
                   left: hoverX * CELL_WIDTH,
                   bottom: (hoverY - 1) * FLOOR_HEIGHT_PX,
                   width: ROOM_STATS[gameState.selectedTool].width * CELL_WIDTH,
                   height: FLOOR_HEIGHT_PX,
-                  backgroundColor: ROOM_STATS[gameState.selectedTool].color
                }}
-             />
+             >
+                {/* Visual indicator for invalid placement */}
+                {!ghostValid && <span className="text-white font-bold drop-shadow-md text-xl">X</span>}
+             </div>
           )}
 
        </div>
