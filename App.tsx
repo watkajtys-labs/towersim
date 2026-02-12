@@ -177,10 +177,10 @@ const App: React.FC = () => {
     <div className="flex flex-col h-screen w-screen bg-[#404040]">
         
       {/* Scrollable Viewport */}
-      {/* Added pt-12 to push content below the fixed status bar */}
+      {/* Padded to accommodate fixed sidebar (left) and bars (top/bottom) */}
       <div 
         ref={scrollContainerRef}
-        className="flex-1 overflow-auto relative pb-52 pt-12"
+        className="flex-1 overflow-auto relative pb-8 pt-10 pl-40"
       >
           {/* Centering Wrapper */}
           <div className="min-w-[1200px] min-h-[2000px] flex justify-center pt-20">
@@ -190,6 +190,7 @@ const App: React.FC = () => {
                hoverX={hoverGrid.x}
                hoverY={hoverGrid.y}
                setHover={setHover}
+               officeTexture={null}
              />
           </div>
       </div>

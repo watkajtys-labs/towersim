@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef } from 'react';
 import { GameState, RoomType, ElevatorState, PersonState } from '../types';
 import { CELL_WIDTH, FLOOR_HEIGHT_PX, TOWER_WIDTH_PX, ROOM_STATS, MAX_FLOORS } from '../constants';
 
@@ -41,12 +41,77 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
 
   const totalHeight = MAX_FLOORS * FLOOR_HEIGHT_PX;
 
-  const getSkyColor = (hour: number) => {
-    if (hour >= 6 && hour < 9) return 'linear-gradient(to top, #FFD700, #87CEEB)'; // Sunrise
-    if (hour >= 9 && hour < 17) return '#87CEEB'; // Day
-    if (hour >= 17 && hour < 20) return 'linear-gradient(to top, #FF8C00, #483D8B)'; // Sunset
-    return '#000033'; // Night
+  // --- SKY & AMBIANCE LOGIC ---
+
+  const getCurrentHourFloat = () => {
+    // Smooth hour based on ticks (100 ticks per hour)
+    return gameState.hour + (gameState.time % 100) / 100;
   };
+
+  const getSkyGradient = (currentHour: number) => {
+    // Define Sky Palette Keyframes
+    // t: Top Color [r,g,b], b: Bottom Color [r,g,b]
+    const stops = [
+        { h: 0, t: [0, 0, 10], b: [0, 0, 30] },        // Deep Night
+        { h: 4, t: [0, 0, 20], b: [10, 10, 50] },      // Night fading
+        { h: 5, t: [10, 20, 60], b: [120, 60, 60] },   // Dawn start
+        { h: 6, t: [40, 80, 140], b: [255, 140, 80] }, // Sunrise Orange
+        { h: 7, t: [70, 130, 200], b: [255, 200, 120] },// Golden Hour
+        { h: 9, t: [100, 180, 255], b: [200, 230, 255] }, // Day Bright
+        { h: 16, t: [100, 180, 255], b: [200, 230, 255] }, // Day Hold
+        { h: 17, t: [80, 140, 210], b: [255, 210, 100] }, // Late Afternoon
+        { h: 18, t: [50, 70, 140], b: [255, 120, 60] },   // Sunset Red
+        { h: 19, t: [30, 40, 90], b: [160, 60, 60] },     // Dusk Purple
+        { h: 20, t: [15, 20, 50], b: [60, 30, 50] },      // Twilight
+        { h: 22, t: [0, 0, 10], b: [0, 0, 30] },          // Night
+        { h: 24, t: [0, 0, 10], b: [0, 0, 30] },          // Wrap
+    ];
+
+    // Find current segment
+    let start = stops[0];
+    let end = stops[stops.length - 1];
+    
+    for (let i = 0; i < stops.length - 1; i++) {
+        if (currentHour >= stops[i].h && currentHour < stops[i+1].h) {
+            start = stops[i];
+            end = stops[i+1];
+            break;
+        }
+    }
+
+    // Interpolate
+    const range = end.h - start.h;
+    const progress = (currentHour - start.h) / range;
+    
+    const lerp = (a: number, b: number, t: number) => Math.round(a + (b - a) * t);
+    const lerpColor = (c1: number[], c2: number[], t: number) => 
+        `rgb(${lerp(c1[0],c2[0],t)}, ${lerp(c1[1],c2[1],t)}, ${lerp(c1[2],c2[2],t)})`;
+
+    return `linear-gradient(to bottom, ${lerpColor(start.t, end.t, progress)}, ${lerpColor(start.b, end.b, progress)})`;
+  };
+
+  const getStarOpacity = (currentHour: number) => {
+    // Night: 22 to 4 (Full Stars)
+    if (currentHour >= 22 || currentHour < 4) return 0.7;
+    
+    // Dawn Fade: 4 to 6
+    if (currentHour >= 4 && currentHour < 6) {
+        return 0.7 * (1 - (currentHour - 4) / 2);
+    }
+    
+    // Dusk Fade In: 20 to 22
+    if (currentHour >= 20 && currentHour < 22) {
+        return 0.7 * ((currentHour - 20) / 2);
+    }
+    
+    return 0;
+  };
+
+  const currentHourFloat = getCurrentHourFloat();
+  const skyBackground = getSkyGradient(currentHourFloat);
+  const starOpacity = getStarOpacity(currentHourFloat);
+
+  // --- RENDER HELPERS ---
 
   const getRoomStyle = (type: RoomType, color: string) => {
       // Use AI Texture if available for Office
@@ -93,8 +158,8 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
 
   return (
     <div 
-        className="relative w-full h-full overflow-auto shadow-inner border-2 border-gray-600 cursor-crosshair transition-colors duration-[2000ms]"
-        style={{ background: getSkyColor(gameState.hour) }}
+        className="relative w-full h-full overflow-auto shadow-inner border-2 border-gray-600 cursor-crosshair"
+        style={{ background: skyBackground }}
     >
        <div 
         ref={containerRef}
@@ -104,10 +169,16 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
         onClick={handleClick}
         onMouseLeave={() => setHover(-1, -1)}
        >
-          {/* Stars for night mode */}
-          {(gameState.hour < 6 || gameState.hour >= 20) && (
-              <div className="absolute inset-0 opacity-50 pointer-events-none" style={{backgroundImage: 'radial-gradient(white 1px, transparent 1px)', backgroundSize: '50px 50px'}}></div>
-          )}
+          {/* Stars */}
+          <div 
+            className="absolute inset-0 pointer-events-none transition-opacity duration-1000" 
+            style={{
+                backgroundImage: 'radial-gradient(white 1px, transparent 1px), radial-gradient(rgba(255,255,255,0.5) 1px, transparent 1px)', 
+                backgroundSize: '50px 50px, 30px 30px',
+                backgroundPosition: '0 0, 15px 15px',
+                opacity: starOpacity
+            }}
+          />
 
           {/* Ground */}
           <div className="absolute bottom-0 w-full h-[4px] bg-[#5a4d41] z-0" style={{bottom: -4}} />
