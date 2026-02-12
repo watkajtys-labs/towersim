@@ -4,6 +4,7 @@ export enum RoomType {
   CONDO = 'CONDO',
   RETAIL = 'RETAIL',
   ELEVATOR_SHAFT = 'ELEVATOR_SHAFT',
+  STAIRS = 'STAIRS',
 }
 
 export type ToolType = RoomType | 'DEMOLISH';
@@ -16,6 +17,8 @@ export enum PersonState {
   WALKING_TO_ROOM = 'WALKING_TO_ROOM',
   WORKING = 'WORKING',
   LEAVING = 'LEAVING',
+  WALKING_TO_STAIRS = 'WALKING_TO_STAIRS',
+  USING_STAIRS = 'USING_STAIRS',
 }
 
 export enum ElevatorState {
@@ -54,6 +57,7 @@ export interface Person {
   destinationRoomId?: string;
   waitingAtShaftId?: string; // Which shaft are they queuing for specifically
   waitingTick: number; // How long have they been waiting for an elevator
+  usingStairId?: string; // ID of the stair room they are using
 }
 
 export interface Elevator {

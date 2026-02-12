@@ -25,6 +25,7 @@ export const ROOM_STATS: Record<RoomType, {
   [RoomType.OFFICE]: { cost: 1000, width: 4, name: 'Office', income: 150, color: '#e0e0ff', capacity: 6 },
   [RoomType.CONDO]: { cost: 8000, width: 6, name: 'Condo', income: 50, color: '#ffe0e0', capacity: 4 },
   [RoomType.RETAIL]: { cost: 3000, width: 5, name: 'Shop', income: 300, color: '#e0ffe0', capacity: 10 },
+  [RoomType.STAIRS]: { cost: 500, width: 2, name: 'Stairs', income: -10, color: '#999999', capacity: 50 },
 };
 
 export const ELEVATOR_SPEED = 10.0; // Snappy movement
@@ -32,3 +33,4 @@ export const PERSON_SPEED = 6.0; // Fast walking
 export const DOOR_TIME = 20; // Short wait
 export const WORK_TIME = 500; // Ticks to stay in office
 export const ELEVATOR_RETURN_TICKS = 100; // ~3 seconds before returning to lobby
+export const STAIR_TIME = 60; // Ticks to climb one floor

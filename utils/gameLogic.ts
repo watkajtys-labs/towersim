@@ -5,7 +5,8 @@ import {
   PersonState, 
   ElevatorState, 
   RoomType,
-  ToolType
+  ToolType,
+  Room
 } from '../types';
 import { 
   FLOOR_HEIGHT_PX, 
@@ -18,7 +19,8 @@ import {
   ELEVATOR_RETURN_TICKS,
   TOWER_WIDTH_CELLS,
   MAX_FLOORS,
-  GROUND_FLOOR
+  GROUND_FLOOR,
+  STAIR_TIME
 } from '../constants';
 
 // --- HELPERS ---
@@ -118,32 +120,51 @@ export const isValidPlacement = (
   }
 
   // 2. Collision Check (Same Floor)
-  // Check against Rooms
-  const roomCollision = state.rooms.find(r => 
-    r.floor === floor && 
-    !(x + width <= r.x || x >= r.x + r.width)
-  );
   
-  // Allow elevators to overlap rooms (e.g. Lobby or building 'atop' units)
-  if (roomCollision && type !== RoomType.ELEVATOR_SHAFT) {
-     return { valid: false, reason: "Obstructed by room" };
-  }
-
-  // Check against Elevators
+  // Elevator Check (Most Restrictive)
   const elevCollision = state.elevators.find(e => 
     floor >= e.minFloor && floor <= e.maxFloor &&
     // Approximate collision for elevators (shafts are usually 1-2 width)
     !(x + width <= (e.x / CELL_WIDTH) || x >= (e.x / CELL_WIDTH) + ROOM_STATS[RoomType.ELEVATOR_SHAFT].width)
   );
+
   if (elevCollision) {
-    // Exception: If we are placing an elevator on an elevator, we might be extending it (handled in App logic)
-    // But generally, collision is bad.
-    // If placing elevator, we allow overlap if it matches the X exactly (extension logic handled in action)
+    // Only allow elevator extension
     if (type === RoomType.ELEVATOR_SHAFT && Math.abs((elevCollision.x / CELL_WIDTH) - x) < 0.1) {
        // This counts as valid extension overlap
     } else {
        return { valid: false, reason: "Obstructed by elevator" };
     }
+  }
+
+  // Room Collision Check
+  const roomCollision = state.rooms.find(r => 
+    r.floor === floor && 
+    !(x + width <= r.x || x >= r.x + r.width)
+  );
+  
+  // Logic: 
+  // - Elevators can overlap rooms (build shaft through lobby)
+  // - STAIRS can overlap any room (except elevator, checked above)
+  // - Regular rooms can overlap STAIRS (though usually build room first)
+  // - Regular rooms cannot overlap other Regular rooms
+  
+  if (roomCollision) {
+      if (type === RoomType.STAIRS) {
+          // Stairs can go over offices/lobby/retail/condo
+          if (roomCollision.type === RoomType.ELEVATOR_SHAFT) return { valid: false, reason: "Cannot build stairs on elevator" };
+          // Check if already stairs there
+          if (roomCollision.type === RoomType.STAIRS) return { valid: false, reason: "Stairs already exist" };
+      } else if (type === RoomType.ELEVATOR_SHAFT) {
+          // Allowed (shafts go through rooms)
+      } else {
+          // Trying to build a normal room
+          if (roomCollision.type === RoomType.STAIRS) {
+             // Building a room "under" stairs is allowed
+          } else {
+             return { valid: false, reason: "Obstructed by room" };
+          }
+      }
   }
 
   // 3. Support Check (The "Base" Rule)
@@ -152,15 +173,12 @@ export const isValidPlacement = (
       const floorBelow = floor - 1;
       
       if (type === RoomType.ELEVATOR_SHAFT) {
-          // Elevators can start anywhere (skylobbies) or be extensions.
-          // We rely on the App.tsx logic to merge them into existing shafts if they overlap.
-          // No support check needed below.
+          // Elevators don't need direct support below (shafts)
           return { valid: true };
       } else {
           // Room Logic: Must be fully supported by rooms below.
-          // Elevators do NOT provide structural support for rooms (they are empty shafts).
+          // Elevators do NOT provide structural support for rooms.
           
-          // We need to check every cell from x to x + width - 1
           for (let checkX = x; checkX < x + width; checkX++) {
               const hasSupport = state.rooms.some(r => 
                   r.floor === floorBelow && 
@@ -168,7 +186,7 @@ export const isValidPlacement = (
               );
               
               if (!hasSupport) {
-                  return { valid: false, reason: "Must be built on a base (no overhangs)" };
+                  return { valid: false, reason: "Must be built on a base" };
               }
           }
       }
@@ -176,6 +194,62 @@ export const isValidPlacement = (
 
   return { valid: true };
 };
+
+// --- ROUTING LOGIC (Stairs vs Elevators) ---
+
+type TransportOption = 
+  | { type: 'ELEVATOR', id: string, x: number } 
+  | { type: 'STAIRS', id: string, x: number } 
+  | null;
+
+function findRoute(state: GameState, currentFloor: number, currentX: number, targetFloor: number): TransportOption {
+    if (currentFloor === targetFloor) return null;
+
+    const floorDiff = Math.abs(targetFloor - currentFloor);
+    const direction = targetFloor > currentFloor ? 1 : -1;
+
+    // 1. Identify Candidates
+    const minF = Math.min(currentFloor, targetFloor);
+    const maxF = Math.max(currentFloor, targetFloor);
+    
+    // Elevators connecting these floors
+    const validElevators = state.elevators.filter(e => e.minFloor <= minF && e.maxFloor >= maxF);
+    
+    // Stairs connecting these floors (must have stairs on Current floor if going UP, or Current-1 if going DOWN)
+    // Actually, to chain stairs, we just need a stair on the "departure" floor for this specific leg.
+    // If going UP from 1 to 2, we need Stair on 1.
+    // If going DOWN from 2 to 1, we need Stair on 1.
+    const relevantStairFloor = direction === 1 ? currentFloor : currentFloor - 1;
+    const stairs = state.rooms.filter(r => r.type === RoomType.STAIRS && r.floor === relevantStairFloor);
+
+    // 2. Find Closest of Each
+    const bestElevator = validElevators.sort((a,b) => Math.abs(a.x - currentX) - Math.abs(b.x - currentX))[0];
+    const bestStair = stairs.sort((a,b) => Math.abs((a.x * CELL_WIDTH) - currentX) - Math.abs((b.x * CELL_WIDTH) - currentX))[0];
+
+    // 3. Cost Calculation (Lower is better)
+    // Heuristic: 1 pixel of walking = 1 Cost.
+    // Elevator Wait Penalty = 300 (roughly 7-8 seconds of walking equivalent).
+    // Stair Climb Penalty = 150 per floor (It's tiring and slow).
+    
+    let elevCost = Infinity;
+    if (bestElevator) {
+        elevCost = Math.abs(bestElevator.x - currentX) + 300;
+    }
+
+    let stairCost = Infinity;
+    if (bestStair) {
+        stairCost = Math.abs((bestStair.x * CELL_WIDTH) - currentX) + (floorDiff * 150);
+    }
+
+    // 4. Decision
+    if (elevCost === Infinity && stairCost === Infinity) return null;
+
+    if (stairCost < elevCost) {
+        return { type: 'STAIRS', id: bestStair.id, x: bestStair.x * CELL_WIDTH };
+    } else {
+        return { type: 'ELEVATOR', id: bestElevator.id, x: bestElevator.x };
+    }
+}
 
 // --- MAIN LOOP ---
 
@@ -199,14 +273,12 @@ export const tickGame = (state: GameState): GameState => {
   }
 
   // 2. Queue & Visuals
-  // Arrange people in neat lines next to elevators
-  // Queue Key: shaftId_floorNumber (to ensure distinct queues per floor)
+  // Group people by the elevator shaft they are waiting for
   const queues: Record<string, Person[]> = {};
   
   newState.people.forEach(p => {
-    // Include both those waiting AND those walking to the elevator in the queue
-    // This allows people to 'reserve' their spot in line and visualizes the queue properly before they even arrive
-    if ((p.state === PersonState.WAITING_FOR_ELEVATOR || p.state === PersonState.WALKING_TO_ELEVATOR) && p.waitingAtShaftId) {
+    // We include people who are strictly waiting at the shaft
+    if (p.state === PersonState.WAITING_FOR_ELEVATOR && p.waitingAtShaftId) {
         const key = `${p.waitingAtShaftId}_${p.floor}`;
         if (!queues[key]) queues[key] = [];
         queues[key].push(p);
@@ -217,24 +289,27 @@ export const tickGame = (state: GameState): GameState => {
       const [shaftId] = key.split('_');
       const shaft = newState.elevators.find(e => e.id === shaftId);
       
-      // Sort queue by arrival/waiting time so people don't swap places constantly
-      // People waiting longer should be at the front
+      // Sort queue by how long they've been waiting (FIFO)
+      // Higher waitingTick = waited longer
       queue.sort((a, b) => b.waitingTick - a.waitingTick);
 
       if (shaft) {
          const shaftWidth = ROOM_STATS[RoomType.ELEVATOR_SHAFT].width * CELL_WIDTH;
-         // Queue starts to the right of the shaft
+         // Start queue slightly to the right of the shaft
          const startX = shaft.x + shaftWidth + 5;
          
+         // Assign target positions in line
          queue.forEach((p, index) => {
-             // Assign target slot in the line
-             p.targetX = startX + (index * 12); // 12px spacing per person
+             const newTarget = startX + (index * 12); // 12px per person spacing
+             // Only update target if it's different to trigger movement
+             if (Math.abs(p.targetX - newTarget) > 1) {
+                p.targetX = newTarget;
+             }
          });
       }
   });
 
   // 3. Update Entities
-  // Process Elevators first so they are in position for people
   newState.elevators = newState.elevators.map(ev => updateElevator(ev, newState.people));
   newState.people = newState.people.map(p => updatePerson(p, newState)).filter(p => p.state !== PersonState.LEAVING || p.x > -100);
 
@@ -257,28 +332,19 @@ function updateElevator(ev: Elevator, allPeople: Person[]): Elevator {
   // STATE: OPEN
   if (ev.state === ElevatorState.OPEN) {
       ev.doorTimer++;
-      
-      // Dynamic door timing:
-      // If we have passengers, we want to leave ASAP (assuming boarding logic resets timer).
-      // If we are empty, we wait a bit longer in case someone is running towards us.
       const hasPassengers = ev.passengers.length > 0;
       const baseTime = hasPassengers ? (DOOR_TIME / 2) : DOOR_TIME;
 
-      // If timer expires
       if (ev.doorTimer > baseTime) {
-          // Remove current floor from requests as we served it
           ev.targetFloors = ev.targetFloors.filter(f => f !== currentFloorInt);
-          
-          // Switch to IDLE to make a new decision immediately next frame
           ev.state = ElevatorState.IDLE; 
           ev.doorTimer = 0;
       }
       return ev;
   }
 
-  // STATE: IDLE (Decision Making)
+  // STATE: IDLE
   if (ev.state === ElevatorState.IDLE) {
-      // If we are currently AT a requested floor, just open immediately
       if (requests.has(currentFloorInt)) {
           ev.state = ElevatorState.OPEN;
           ev.doorTimer = 0;
@@ -287,17 +353,12 @@ function updateElevator(ev: Elevator, allPeople: Person[]): Elevator {
       }
 
       if (requests.size === 0) {
-          // IDLE RETURN LOGIC
           ev.idleTimer++;
-
-          // Return floor logic: 
-          // Default to Lobby (1) if within range, otherwise minFloor (bottom of shaft)
           const validReturnFloor = (ev.returnFloor >= ev.minFloor && ev.returnFloor <= ev.maxFloor) 
             ? ev.returnFloor 
             : ev.minFloor;
           
           if (ev.idleTimer > ELEVATOR_RETURN_TICKS && ev.floor !== validReturnFloor) {
-              // Time to go home
               if (!ev.targetFloors.includes(validReturnFloor)) {
                 ev.targetFloors.push(validReturnFloor);
               }
@@ -305,40 +366,34 @@ function updateElevator(ev: Elevator, allPeople: Person[]): Elevator {
               ev.state = ElevatorState.MOVING;
               ev.idleTimer = 0;
           } else {
-             // Park or stay put
              ev.direction = 'IDLE';
           }
           return ev;
       }
 
-      // If we have requests, reset idle timer
       ev.idleTimer = 0;
-
-      // SCAN ALGORITHM DECISION
       const requestsAbove = Array.from(requests).filter(f => f > currentFloorInt).sort((a,b) => a - b);
-      const requestsBelow = Array.from(requests).filter(f => f < currentFloorInt).sort((a,b) => b - a); // Descending
+      const requestsBelow = Array.from(requests).filter(f => f < currentFloorInt).sort((a,b) => b - a); 
 
-      // Rule: Maintain direction if requests exist in that direction
       if (ev.direction === 'UP') {
           if (requestsAbove.length > 0) {
               ev.state = ElevatorState.MOVING;
           } else if (requestsBelow.length > 0) {
-              ev.direction = 'DOWN'; // Turn around
+              ev.direction = 'DOWN';
               ev.state = ElevatorState.MOVING;
           } else {
-              ev.direction = 'IDLE'; // Should be caught by requests.size === 0, but safe fallback
+              ev.direction = 'IDLE';
           }
       } else if (ev.direction === 'DOWN') {
           if (requestsBelow.length > 0) {
               ev.state = ElevatorState.MOVING;
           } else if (requestsAbove.length > 0) {
-              ev.direction = 'UP'; // Turn around
+              ev.direction = 'UP'; 
               ev.state = ElevatorState.MOVING;
           } else {
               ev.direction = 'IDLE';
           }
       } else {
-          // IDLE direction: Choose nearest
           const nearest = Array.from(requests).sort((a, b) => 
               Math.abs(a - currentFloorInt) - Math.abs(b - currentFloorInt)
           )[0];
@@ -355,66 +410,45 @@ function updateElevator(ev: Elevator, allPeople: Person[]): Elevator {
       let hitFloor = false;
       let floorHit = -1;
 
-      // Calculate next position
       if (ev.direction === 'UP') {
           nextY += ELEVATOR_SPEED;
-          
-          // Look-ahead check: Did we cross a floor boundary or arrive exactly?
-          // Check if we passed a floor coordinate
           const currentFloorIndex = Math.floor(ev.currentY / FLOOR_HEIGHT_PX);
           const nextFloorIndex = Math.floor(nextY / FLOOR_HEIGHT_PX);
-          
           if (nextFloorIndex > currentFloorIndex) {
-              // We are crossing into a new floor (the one above)
               hitFloor = true;
               floorHit = nextFloorIndex + 1;
-              // Clamp to floor exactly to check for stop
               nextY = (floorHit - 1) * FLOOR_HEIGHT_PX;
           }
       } else if (ev.direction === 'DOWN') {
           nextY -= ELEVATOR_SPEED;
-
           const currentFloorIndex = Math.ceil(ev.currentY / FLOOR_HEIGHT_PX);
           const nextFloorIndex = Math.ceil(nextY / FLOOR_HEIGHT_PX);
-
           if (nextFloorIndex < currentFloorIndex) {
-               // We are crossing into a new floor (the one below)
                hitFloor = true;
-               floorHit = nextFloorIndex + 1; // 0-indexed math to 1-based floor
+               floorHit = nextFloorIndex + 1; 
                nextY = (floorHit - 1) * FLOOR_HEIGHT_PX;
           }
       } else {
-          // Should not happen, recovery
           ev.state = ElevatorState.IDLE;
       }
 
-      // Update position
       ev.currentY = nextY;
       ev.floor = Math.round((ev.currentY / FLOOR_HEIGHT_PX) + 1);
 
-      // Stop Check
       if (hitFloor) {
-          // We arrived at 'floorHit'
           if (requests.has(floorHit)) {
-              // STOP HERE
               ev.state = ElevatorState.OPEN;
               ev.doorTimer = 0;
-              // Clean request immediately so we don't get stuck
               ev.targetFloors = ev.targetFloors.filter(f => f !== floorHit);
           } else {
-              // Continue Moving?
-              // Check if we reached the end of the line
               const requestsAbove = Array.from(requests).filter(f => f > floorHit);
               const requestsBelow = Array.from(requests).filter(f => f < floorHit);
 
               if (ev.direction === 'UP' && requestsAbove.length === 0) {
-                  // No more floors above, stop to re-evaluate direction
                   ev.state = ElevatorState.IDLE;
               } else if (ev.direction === 'DOWN' && requestsBelow.length === 0) {
-                  // No more floors below
                   ev.state = ElevatorState.IDLE;
               }
-              // Else: continue moving to nextY in next tick
           }
       }
   }
@@ -425,114 +459,139 @@ function updateElevator(ev: Elevator, allPeople: Person[]): Elevator {
 // --- PERSON LOGIC ---
 
 function updatePerson(p: Person, state: GameState): Person {
-  // 0. Update Patience/Stress Color
+  // 0. Update Patience
   if (p.state === PersonState.WAITING_FOR_ELEVATOR) {
       p.waitingTick++;
-      const MAX_PATIENCE = 1500; // ~45 seconds
+      const MAX_PATIENCE = 1500; 
       const stressFactor = Math.min(1, p.waitingTick / MAX_PATIENCE);
-      // Gradually turn red
       p.color = lerpColor(p.baseColor, '#FF0000', stressFactor);
-  } else {
-      // Recovery logic? Or just stay stressed? 
-      // Usually once they get on, they are happy.
-      if (p.color !== p.baseColor && p.state !== PersonState.LEAVING) {
-          p.color = p.baseColor;
-          p.waitingTick = 0;
-      }
+  } else if (p.color !== p.baseColor && p.state !== PersonState.LEAVING) {
+      p.color = p.baseColor;
+      p.waitingTick = 0;
   }
 
-  // 1. Movement logic (Walking / Wandering)
-  // Included WORKING in the movement update so they can wander in rooms
-  if ([PersonState.WALKING_TO_ELEVATOR, PersonState.WALKING_TO_ROOM, PersonState.LEAVING, PersonState.WORKING].includes(p.state)) {
+  // 1. Movement logic (Walking)
+  // Added WAITING_FOR_ELEVATOR so people can shuffle in the queue
+  if ([
+      PersonState.WALKING_TO_ELEVATOR, 
+      PersonState.WALKING_TO_ROOM, 
+      PersonState.LEAVING, 
+      PersonState.WORKING, 
+      PersonState.WALKING_TO_STAIRS,
+      PersonState.WAITING_FOR_ELEVATOR 
+    ].includes(p.state)) {
+    
     if (isAtTarget(p.x, p.targetX, PERSON_SPEED)) {
       p.x = p.targetX;
       
       // State Transitions upon arrival
       if (p.state === PersonState.WALKING_TO_ELEVATOR) {
         p.state = PersonState.WAITING_FOR_ELEVATOR;
+      } else if (p.state === PersonState.WALKING_TO_STAIRS) {
+        // Arrived at stairs, start climbing
+        p.state = PersonState.USING_STAIRS;
+        p.stateTimer = STAIR_TIME; 
       } else if (p.state === PersonState.WALKING_TO_ROOM) {
-        // Arrived at room door
         p.state = PersonState.WORKING;
-        // Randomize initial position inside room to avoid stacking at door
         p.stateTimer = WORK_TIME + Math.random() * 200;
-        // Find room and randomize initial spot
         const room = state.rooms.find(r => r.id === p.destinationRoomId);
         if (room) {
            const minX = room.x * CELL_WIDTH + 10;
            const maxX = (room.x + room.width) * CELL_WIDTH - 10;
            p.targetX = minX + Math.random() * (maxX - minX);
         }
-      } else if (p.state === PersonState.WORKING) {
-         // Reached a wander point inside room. Just chill until next random move logic fires.
       }
     } else {
       p.x += (p.x < p.targetX) ? PERSON_SPEED : -PERSON_SPEED;
     }
   }
 
-  // 2. Waiting / Boarding Logic
+  // 2. STAIRS LOGIC
+  if (p.state === PersonState.USING_STAIRS) {
+      p.stateTimer--;
+      if (p.stateTimer <= 0) {
+          // Finished climbing/descending
+          // Calculate new floor
+          const direction = p.targetFloor > p.floor ? 1 : -1;
+          p.floor += direction;
+          
+          // Person is now on new floor at the same X coordinate (top of stairs)
+          // Randomize slightly so they aren't on top of each other
+          p.x += (Math.random() * 10) - 5;
+          
+          // Re-evaluate journey
+          if (p.floor === p.targetFloor) {
+              // We reached the target floor!
+              // Now go to the specific room or exit
+              if (p.floor === 1 && !p.destinationRoomId) {
+                  p.state = PersonState.LEAVING;
+                  p.targetX = -100;
+              } else {
+                  const room = state.rooms.find(r => r.id === p.destinationRoomId);
+                  if (room) {
+                      p.state = PersonState.WALKING_TO_ROOM;
+                      p.targetX = (room.x * CELL_WIDTH) + 20;
+                  } else {
+                       // Target gone
+                       p.state = PersonState.LEAVING;
+                       p.targetX = -100;
+                       p.targetFloor = 1;
+                       p.destinationRoomId = undefined;
+                       // Need to find route to exit
+                       assignTransportOrLeave(state, p, 1);
+                  }
+              }
+          } else {
+              // We are at an intermediate floor (e.g., Floor 2, going to 3)
+              // We need to find the NEXT transport
+              assignTransportOrLeave(state, p, p.targetFloor);
+          }
+      }
+  }
+
+  // 3. Waiting / Boarding Logic (Elevators)
+  // Boarding happens if we are waiting OR walking towards it and close enough
   if (p.state === PersonState.WAITING_FOR_ELEVATOR || 
-     (p.state === PersonState.WALKING_TO_ELEVATOR && Math.abs(p.x - p.targetX) < 40)) { // Reduced snap distance to 40
+     (p.state === PersonState.WALKING_TO_ELEVATOR && Math.abs(p.x - p.targetX) < 40)) {
       
       const shaftId = p.waitingAtShaftId;
       if (shaftId) {
           const elevator = state.elevators.find(e => e.id === shaftId);
 
-          // STRICT BOARDING CONDITIONS:
-          // 1. Elevator is at my floor
-          // 2. Elevator is OPEN
-          // 3. Elevator has space
           if (elevator && 
               elevator.floor === p.floor && 
               elevator.state === ElevatorState.OPEN && 
               elevator.passengers.length < elevator.capacity) {
                 
-              // Board
               p.state = PersonState.RIDING_ELEVATOR;
               p.elevatorId = elevator.id;
-              
-              // CRITICAL: Snap into elevator center visually immediately
               p.x = elevator.x + (CELL_WIDTH / 2);
-              
-              // Mutate elevator state locally for immediate feedback 
               elevator.passengers.push(p.id);
-              
-              // Tell elevator where to go immediately
               if (!elevator.targetFloors.includes(p.targetFloor)) {
                   elevator.targetFloors.push(p.targetFloor);
               }
-              
-              // Reset elevator door timer to wait for me
               elevator.doorTimer = 0;
-              
               p.waitingAtShaftId = undefined;
           }
       }
   }
 
-  // 3. Riding Logic
+  // 4. Riding Logic
   if (p.state === PersonState.RIDING_ELEVATOR && p.elevatorId) {
       const elevator = state.elevators.find(e => e.id === p.elevatorId);
       if (elevator) {
           p.floor = elevator.floor;
           
-          // Visual jitter inside elevator
-          // Ensure they don't wander outside the car width (40px)
           if (p.x < elevator.x + 5 || p.x > elevator.x + 35 || Math.random() > 0.95) {
              p.x = elevator.x + 5 + Math.random() * 25;
           }
 
-          // Deboarding Logic
           if (elevator.floor === p.targetFloor && elevator.state === ElevatorState.OPEN) {
-              // Deboard
               elevator.passengers = elevator.passengers.filter(id => id !== p.id);
               p.elevatorId = undefined;
-              elevator.doorTimer = 0; // Hold door for others
-              
-              // CRITICAL: Ensure they start walking from the elevator center on the new floor
+              elevator.doorTimer = 0; 
               p.x = elevator.x + (CELL_WIDTH / 2);
 
-              // Destination Logic
               if (p.targetFloor === 1 && !p.destinationRoomId) {
                   p.state = PersonState.LEAVING;
                   p.targetX = -100;
@@ -540,61 +599,35 @@ function updatePerson(p: Person, state: GameState): Person {
                   const room = state.rooms.find(r => r.id === p.destinationRoomId);
                   if (room) {
                       p.state = PersonState.WALKING_TO_ROOM;
-                      // Target the door initially (assumed left side + 20)
                       p.targetX = (room.x * CELL_WIDTH) + 20;
                   } else {
-                      // Destination gone? Leave.
                       p.state = PersonState.LEAVING;
                       p.targetX = -100;
                       p.targetFloor = 1;
                       p.destinationRoomId = undefined;
-                      const exitShaft = findNearestElevatorShaft(state, p.floor, p.x, 1);
-                      if (exitShaft) {
-                        p.waitingAtShaftId = exitShaft.id;
-                        p.targetX = exitShaft.x + 40;
-                        p.state = PersonState.WALKING_TO_ELEVATOR;
-                      }
+                      assignTransportOrLeave(state, p, 1);
                   }
               }
           }
       } else {
-          // Elevator disappeared (Demolished while riding!)
-          p.state = PersonState.LEAVING; // Evicted
+          p.state = PersonState.LEAVING; 
           p.elevatorId = undefined;
-          p.floor = 1; // Teleport to lobby to prevent stuck
+          p.floor = 1;
           p.x = -100;
       }
   }
 
-  // 4. Working / Activity Logic
+  // 5. Working / Activity Logic
   if (p.state === PersonState.WORKING) {
       p.stateTimer--;
 
-      // Check if room still exists (EVICTION CHECK)
       const room = state.rooms.find(r => r.id === p.destinationRoomId);
       if (!room) {
-           // EVICTED! Room demolished.
-           if (p.floor === 1) {
-               p.state = PersonState.LEAVING;
-               p.targetX = -100;
-           } else {
-               // Must queue for elevator to leave
-               const exitShaft = findNearestElevatorShaft(state, p.floor, p.x, 1);
-               if (exitShaft) {
-                   p.state = PersonState.WALKING_TO_ELEVATOR;
-                   p.targetFloor = 1;
-                   p.waitingAtShaftId = exitShaft.id;
-                   p.targetX = exitShaft.x + 50 + (Math.random() * 20);
-                   p.destinationRoomId = undefined; // No room to go back to
-               } else {
-                   // Stranded (No elevator on this floor)
-                   p.state = PersonState.LEAVING;
-                   p.targetX = -100; 
-               }
-           }
+           // EVICTED
+           p.targetFloor = 1;
            p.destinationRoomId = undefined;
+           assignTransportOrLeave(state, p, 1);
       } else {
-          // Wandering inside room
           if (Math.random() < 0.02) { 
              const minX = room.x * CELL_WIDTH + 10;
              const maxX = (room.x + room.width) * CELL_WIDTH - 10;
@@ -604,27 +637,46 @@ function updatePerson(p: Person, state: GameState): Person {
 
       if (p.stateTimer <= 0) {
           // Go home
-          p.state = PersonState.WALKING_TO_ELEVATOR;
           p.targetFloor = 1;
           p.destinationRoomId = undefined; 
-
-          const nearestShaft = findNearestElevatorShaft(state, p.floor, p.x, 1);
-          if (nearestShaft) {
-              p.waitingAtShaftId = nearestShaft.id;
-              p.targetX = nearestShaft.x + 50; 
-          } else {
-              // Trapped?
-              if (p.floor === 1) {
-                  p.state = PersonState.LEAVING;
-                  p.targetX = -100;
-              } else {
-                  p.state = PersonState.IDLE;
-              }
-          }
+          assignTransportOrLeave(state, p, 1);
       }
   }
 
   return p;
+}
+
+// --- HELPER FOR ASSIGNING PATH ---
+function assignTransportOrLeave(state: GameState, p: Person, targetFloor: number) {
+    if (p.floor === targetFloor && targetFloor === 1) {
+        p.state = PersonState.LEAVING;
+        p.targetX = -100;
+        return;
+    }
+
+    const route = findRoute(state, p.floor, p.x, targetFloor);
+    
+    if (route) {
+        if (route.type === 'ELEVATOR') {
+            p.state = PersonState.WALKING_TO_ELEVATOR;
+            p.waitingAtShaftId = route.id;
+            // Add some noise to queue position
+            p.targetX = route.x + 50 + (Math.random() * 20); 
+        } else {
+            p.state = PersonState.WALKING_TO_STAIRS;
+            p.usingStairId = route.id;
+            // Walk to center of stairs
+            p.targetX = route.x + (ROOM_STATS[RoomType.STAIRS].width * CELL_WIDTH / 2);
+        }
+    } else {
+        // Stranded
+        if (p.floor === 1) {
+            p.state = PersonState.LEAVING;
+            p.targetX = -100;
+        } else {
+            p.state = PersonState.IDLE; // Just stand there confused
+        }
+    }
 }
 
 // --- SPAWNER ---
@@ -652,25 +704,22 @@ function spawnPerson(state: GameState) {
   if (destinations.length === 0) return;
 
   const targetRoom = destinations[Math.floor(Math.random() * destinations.length)];
-  
-  // Pathfinding: Can we get there from lobby?
-  const elevatorShaft = state.elevators.find(e => 
-      e.minFloor <= 1 && e.maxFloor >= targetRoom.floor
-  );
-  
-  if (!elevatorShaft) return; 
-
   const baseColor = ROOM_STATS[targetRoom.type].color;
+
+  // Check if there is ANY path to this floor
+  // Simple check: Is there a route from 1 to target?
+  const route = findRoute(state, 1, 0, targetRoom.floor);
+  if (!route) return; // Cannot reach target
 
   const newPerson: Person = {
     id: `p-${Date.now()}-${Math.random()}`,
     floor: 1,
-    // Start off-screen left to avoid "stuck person" look
     x: -100,
     targetFloor: targetRoom.floor,
-    waitingAtShaftId: elevatorShaft.id,
-    targetX: elevatorShaft.x + 50,
-    state: PersonState.WALKING_TO_ELEVATOR,
+    waitingAtShaftId: route.type === 'ELEVATOR' ? route.id : undefined,
+    usingStairId: route.type === 'STAIRS' ? route.id : undefined,
+    targetX: route.type === 'ELEVATOR' ? route.x + 50 : route.x + 40,
+    state: route.type === 'ELEVATOR' ? PersonState.WALKING_TO_ELEVATOR : PersonState.WALKING_TO_STAIRS,
     stateTimer: 0,
     color: baseColor,
     baseColor: baseColor,
@@ -679,17 +728,4 @@ function spawnPerson(state: GameState) {
   };
   
   state.people.push(newPerson);
-}
-
-function findNearestElevatorShaft(state: GameState, currentFloor: number, currentX: number, targetFloor: number): Elevator | undefined {
-    // Must span start and end floor
-    const minF = Math.min(currentFloor, targetFloor);
-    const maxF = Math.max(currentFloor, targetFloor);
-    
-    const validElevators = state.elevators.filter(e => e.minFloor <= minF && e.maxFloor >= maxF);
-    
-    if (validElevators.length === 0) return undefined;
-    
-    // Sort by proximity
-    return validElevators.sort((a,b) => Math.abs(a.x - currentX) - Math.abs(b.x - currentX))[0];
 }
