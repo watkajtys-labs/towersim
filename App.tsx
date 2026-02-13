@@ -77,6 +77,7 @@ const App: React.FC = () => {
           r.floor === floor && x >= r.x && x < r.x + r.width && r.type !== RoomType.LOBBY
         );
         
+        // Find ANY elevator at this location (one car)
         const elevatorToRemove = elevators.find(e => 
           floor >= e.minFloor && floor <= e.maxFloor &&
           x >= (e.x / CELL_WIDTH) && x < (e.x / CELL_WIDTH) + ROOM_STATS[RoomType.ELEVATOR_SHAFT].width
@@ -89,11 +90,11 @@ const App: React.FC = () => {
                  money: prev.money + Math.floor(ROOM_STATS[roomToRemove.type].cost * 0.5) // Refund 50%
              }));
         } else if (elevatorToRemove) {
-            // Remove entire elevator shaft for now (simplifies complex split logic)
+            // Remove just this one car
              setGameState(prev => ({
                  ...prev,
                  elevators: prev.elevators.filter(e => e.id !== elevatorToRemove.id),
-                 money: prev.money + 500 // Flat refund for shaft
+                 money: prev.money + 500 // Flat refund for car
              }));
         }
         return;
@@ -121,20 +122,51 @@ const App: React.FC = () => {
 
     if (toolType === RoomType.ELEVATOR_SHAFT) {
         // Special logic for elevators
-        // Check if there is an elevator shaft directly below or above to extend
-        const existingShaft = elevators.find(e => Math.abs(e.x - (proposedX * CELL_WIDTH)) < 5);
+        // Check if there are ANY elevator shafts at this X position
+        const existingShafts = elevators.filter(e => Math.abs(e.x - (proposedX * CELL_WIDTH)) < 5);
         
-        if (existingShaft) {
-            // Extend existing
-            const newMax = Math.max(existingShaft.maxFloor, floor);
-            const newMin = Math.min(existingShaft.minFloor, floor);
+        if (existingShafts.length > 0) {
+            const template = existingShafts[0];
+            const carsInShaft = elevators.filter(e => Math.abs(e.x - template.x) < 1).length;
             
-            newElevators = newElevators.map(e => {
-                if (e.id === existingShaft.id) {
-                    return { ...e, maxFloor: newMax, minFloor: newMin };
+            // LOGIC:
+            // 1. If clicking strictly inside the existing range -> ADD NEW CAR (Multi-car shaft)
+            // 2. If clicking outside (or extending edges) -> EXTEND SHAFT (All cars in shaft)
+            
+            if (floor >= template.minFloor && floor <= template.maxFloor) {
+                // ADD NEW CAR - LIMIT TO 8
+                if (carsInShaft >= 8) {
+                    console.log("Max cars reached for this shaft");
+                    return; 
                 }
-                return e;
-            });
+
+                const newElevator: Elevator = {
+                    ...template, // Copy shaft bounds/x from the template
+                    id: `elev-${Date.now()}`,
+                    currentY: (floor - 1) * FLOOR_HEIGHT_PX,
+                    floor: floor,
+                    returnFloor: floor, // Sets the clicked floor as the default return floor
+                    passengers: [],
+                    targetFloors: [],
+                    state: ElevatorState.IDLE,
+                    direction: 'IDLE',
+                    doorTimer: 0,
+                    idleTimer: 0
+                };
+                newElevators.push(newElevator);
+            } else {
+                // EXTEND SHAFT
+                const newMax = Math.max(template.maxFloor, floor);
+                const newMin = Math.min(template.minFloor, floor);
+                
+                // Update ALL cars in this shaft to match the new bounds
+                newElevators = newElevators.map(e => {
+                    if (Math.abs(e.x - template.x) < 1) {
+                        return { ...e, maxFloor: newMax, minFloor: newMin };
+                    }
+                    return e;
+                });
+            }
         } else {
             // New Shaft
             const newElevator: Elevator = {
@@ -150,7 +182,7 @@ const App: React.FC = () => {
                 capacity: stats.capacity,
                 minFloor: floor,
                 maxFloor: floor,
-                returnFloor: 1, // Default to lobby
+                returnFloor: 1, // Default to lobby for first car
                 idleTimer: 0
             };
             newElevators.push(newElevator);

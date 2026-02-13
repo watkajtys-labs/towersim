@@ -55,7 +55,7 @@ export interface Person {
   color: string; // Current display color (changes with stress)
   baseColor: string; // Original shirt color
   destinationRoomId?: string;
-  waitingAtShaftId?: string; // Which shaft are they queuing for specifically
+  waitingAtShaftX?: number; // Which shaft (X coord) are they queuing for
   waitingTick: number; // How long have they been waiting for an elevator
   usingStairId?: string; // ID of the stair room they are using
 }

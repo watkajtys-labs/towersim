@@ -110,18 +110,17 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
   // --- RENDER HELPERS ---
 
   const getRoomBaseStyle = (type: RoomType, color: string, isOccupied: boolean) => {
-      // 1. OFFICE
       if (type === RoomType.OFFICE) {
           if (isOccupied) {
               return {
-                  backgroundColor: '#cceeff', // Lit window
+                  backgroundColor: '#cceeff', 
                   backgroundImage: `linear-gradient(#add8e6 1px, transparent 1px), linear-gradient(90deg, #add8e6 1px, transparent 1px)`,
                   backgroundSize: '10px 20px',
                   boxShadow: 'inset 0 0 10px rgba(255,255,255,0.5)'
               };
           } else {
               return {
-                  backgroundColor: '#1a2a3a', // Dark window
+                  backgroundColor: '#1a2a3a', 
                   backgroundImage: `linear-gradient(#2a3a4a 1px, transparent 1px), linear-gradient(90deg, #2a3a4a 1px, transparent 1px)`,
                   backgroundSize: '10px 20px',
                   boxShadow: 'inset 0 0 10px rgba(0,0,0,0.8)'
@@ -129,22 +128,20 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
           }
       }
 
-      // 2. CONDO
       if (type === RoomType.CONDO) {
            if (isOccupied) {
                return {
-                  backgroundColor: '#f0d0a0', // Warm light
+                  backgroundColor: '#f0d0a0', 
                   boxShadow: 'inset 0 0 15px rgba(255, 200, 100, 0.5)'
                };
            } else {
                return {
-                  backgroundColor: '#3d2e24', // Lights out
+                  backgroundColor: '#3d2e24', 
                   backgroundImage: 'none'
                };
            }
       }
 
-      // 3. RETAIL
       if (type === RoomType.RETAIL) {
            if (isOccupied) {
                return {
@@ -154,42 +151,38 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
                }
            } else {
                return {
-                   backgroundColor: '#2a1a1a', // Closed - matching pattern but dark
+                   backgroundColor: '#2a1a1a', 
                    backgroundImage: 'repeating-linear-gradient(90deg, #1a0a0a 0px, #1a0a0a 20px, #2a1a1a 20px, #2a1a1a 40px)',
                    boxShadow: 'inset 0 0 10px rgba(0,0,0,0.8)'
                }
            }
       }
 
-      // 4. LOBBY
       if (type === RoomType.LOBBY) {
            return {
-               backgroundColor: '#8C7B6C', // Warm gray/beige stone
+               backgroundColor: '#8C7B6C',
                borderTop: '2px solid #5C4B3C',
-               borderBottom: '6px solid #2C1B0C', // Dark floor strip
+               borderBottom: '6px solid #2C1B0C',
                boxShadow: 'inset 0 5px 15px rgba(0,0,0,0.3)',
            }
       }
 
-      // 5. STAIRS
       if (type === RoomType.STAIRS) {
         return {
             backgroundColor: 'transparent',
-            // No background color, purely overlaid
         }
       }
 
       return { backgroundColor: color };
   };
 
-  // Ghost Validity & Demolish Targeting Logic
+  // Ghost Validity
   let ghostValid = false;
   let ghostReason = "";
   let demolishTarget: Room | Elevator | undefined = undefined;
   
   if (gameState.selectedTool && hoverX >= 0 && hoverY > 0) {
       if (gameState.selectedTool === 'DEMOLISH') {
-          // Identify what we are hovering over
           const roomHere = gameState.rooms.find(r => 
             r.floor === hoverY && hoverX >= r.x && hoverX < r.x + r.width
           );
@@ -206,7 +199,6 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
           
           ghostValid = !!demolishTarget;
       } else {
-          // Building logic
           const check = isValidPlacement(gameState, hoverX, hoverY, gameState.selectedTool);
           ghostValid = check.valid;
           ghostReason = check.reason || "";
@@ -214,9 +206,11 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
   }
 
   // --- RENDERING PASSES ---
-  // We want standard rooms first, then stairs on top.
   const standardRooms = gameState.rooms.filter(r => r.type !== RoomType.STAIRS);
   const stairRooms = gameState.rooms.filter(r => r.type === RoomType.STAIRS);
+  
+  const uniqueShafts = Array.from(new Set(gameState.elevators.map(e => e.x)))
+      .map(x => gameState.elevators.find(e => e.x === x)!);
 
   // Helper to render a room
   const renderRoom = (room: Room) => {
@@ -240,124 +234,74 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
            ...style,
          }}
        >
-         {/* --- STAIRS SPECIAL RENDER --- */}
          {isStairs && (
              <svg width="100%" height="100%" viewBox={`0 0 ${roomWidthPx} ${FLOOR_HEIGHT_PX}`} preserveAspectRatio="none" className="drop-shadow-sm">
                  <defs>
-                     {/* Step pattern for the ramp */}
                      <pattern id="stepPattern" x="0" y="0" width="8" height="8" patternUnits="userSpaceOnUse">
                          <line x1="0" y1="0" x2="0" y2="8" stroke="#444" strokeWidth="2" />
                      </pattern>
                  </defs>
-
-                 {/* Switchback Design:
-                     Starts Bottom Left (15px inset)
-                     Goes to Mid Right (15px inset)
-                     Goes to Top Left (15px inset)
-                 */}
                  <path 
                     d={`M 15 ${FLOOR_HEIGHT_PX} 
                         L ${roomWidthPx-15} ${FLOOR_HEIGHT_PX * 0.5} 
                         L 15 0`}
-                    stroke="#888"
-                    strokeWidth="6"
-                    fill="none"
-                    strokeLinecap="square"
-                    strokeLinejoin="round"
+                    stroke="#888" strokeWidth="6" fill="none" strokeLinecap="square" strokeLinejoin="round"
                  />
-                 {/* Inner Detail Line (Steps) */}
                  <path 
                     d={`M 15 ${FLOOR_HEIGHT_PX} 
                         L ${roomWidthPx-15} ${FLOOR_HEIGHT_PX * 0.5} 
                         L 15 0`}
-                    stroke="#666"
-                    strokeWidth="2"
-                    fill="none"
-                    strokeDasharray="4 4"
-                    strokeLinecap="butt"
+                    stroke="#666" strokeWidth="2" fill="none" strokeDasharray="4 4" strokeLinecap="butt"
                  />
-                 
-                 {/* Landings */}
                  <rect x="10" y={FLOOR_HEIGHT_PX - 2} width="10" height="2" fill="#555" />
                  <rect x={roomWidthPx - 20} y={(FLOOR_HEIGHT_PX/2) - 1} width="10" height="2" fill="#555" />
                  <rect x="10" y="0" width="10" height="2" fill="#555" />
              </svg>
          )}
 
-         {/* --- ABSTRACTED ACTIVITY LAYERS (Regular Rooms) --- */}
-
-         {/* 1. OFFICE: Silhouettes (Desks/Workers) */}
          {room.type === RoomType.OFFICE && isOccupied && (
             <div className="absolute bottom-0 w-full h-full flex items-end justify-around px-2 pb-[1px] opacity-70">
-                {/* Randomized static silhouettes to look like busy desks */}
                 <div className="w-2 h-3 bg-black/40 rounded-t-sm"></div>
                 <div className="w-3 h-2 bg-black/30 rounded-t-sm"></div>
                 <div className="w-2 h-4 bg-black/50 rounded-t-sm"></div>
             </div>
          )}
 
-         {/* 2. CONDO: Silhouettes (Residents relaxing) + TV Flicker */}
          {room.type === RoomType.CONDO && isOccupied && (
              <>
-                {/* TV Glow */}
                 <div className="absolute inset-0 bg-blue-400/20 animate-pulse mix-blend-overlay pointer-events-none" style={{animationDuration: '3s'}}></div>
-                
-                {/* Silhouettes: 1 person standing, 1 sitting/couch */}
                 <div className="absolute bottom-0 w-full h-full flex items-end justify-start px-4 pb-[1px] opacity-60 gap-4">
-                    {/* Couch/Person sitting */}
                     <div className="w-4 h-2 bg-black/40 rounded-t-md"></div> 
-                    {/* Person standing near window/lamp */}
                     <div className="w-2 h-5 bg-black/40 rounded-t-full"></div>
                 </div>
-
-                 {/* Little lamp */}
                  <div className="absolute bottom-2 right-4 w-1 h-1 bg-yellow-200 rounded-full shadow-[0_0_8px_4px_rgba(255,200,100,0.6)]"></div>
              </>
          )}
 
-         {/* 3. RETAIL: Silhouettes (Shop counter + Shoppers) + Brightness */}
          {room.type === RoomType.RETAIL && isOccupied && (
              <>
-                {/* Sign */}
                  <div className="absolute top-1 right-2 w-8 h-2 bg-red-500/80 rounded-sm flex items-center justify-center">
                      <div className="w-full h-[1px] bg-white/50 animate-pulse"></div>
                  </div>
-                
-                {/* Silhouettes: Counter and Clerk */}
                 <div className="absolute bottom-0 w-full h-full flex items-end justify-between px-3 pb-[1px] opacity-70">
-                     {/* Customer browsing */}
                      <div className="w-2 h-4 bg-black/40 rounded-t-full mx-2"></div>
-                     
-                     {/* Counter + Clerk */}
                      <div className="flex items-end">
-                        <div className="w-2 h-5 bg-black/50 rounded-t-full -mr-1 z-10"></div> {/* Clerk */}
-                        <div className="w-8 h-3 bg-black/30 rounded-t-sm"></div> {/* Counter */}
+                        <div className="w-2 h-5 bg-black/50 rounded-t-full -mr-1 z-10"></div>
+                        <div className="w-8 h-3 bg-black/30 rounded-t-sm"></div>
                      </div>
                 </div>
              </>
          )}
          
-         {/* 4. LOBBY: Decor & Structure */}
          {room.type === RoomType.LOBBY && (
              <>
-                 {/* Pillars overlay */}
                  <div className="absolute inset-0 w-full h-full pointer-events-none"
                     style={{
-                        backgroundImage: `
-                            linear-gradient(90deg, 
-                                rgba(0,0,0,0.2) 0px, 
-                                rgba(0,0,0,0.2) 2px, 
-                                transparent 2px
-                            )
-                        `,
-                        backgroundSize: `${CELL_WIDTH * 2}px 100%` // Pillar every 80px (2 cells)
+                        backgroundImage: `linear-gradient(90deg, rgba(0,0,0,0.2) 0px, rgba(0,0,0,0.2) 2px, transparent 2px)`,
+                        backgroundSize: `${CELL_WIDTH * 2}px 100%`
                     }}
                  />
-                 
-                 {/* Layout Container */}
                  <div className="absolute inset-0 flex items-end justify-between px-10 pb-[6px]">
-                     
-                     {/* Left Wing Entrances */}
                      <div className="flex gap-8">
                          {[1,2,3].map(i => (
                              <div key={`l-${i}`} className="w-10 h-8 bg-[#222] border-x border-t border-[#444] flex relative group">
@@ -367,17 +311,12 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
                              </div>
                          ))}
                      </div>
-
-                     {/* Center Concierge */}
                      <div className="flex flex-col items-center">
                          <div className="bg-[#4a3b30] text-[8px] text-[#dacbb0] px-1 rounded-t-sm tracking-widest mb-[1px]">CONCIERGE</div>
                          <div className="w-24 h-4 bg-[#5c4b3c] border-t-2 border-[#7c6b5c] relative shadow-md">
-                             {/* Receptionist */}
                              <div className="absolute bottom-2 left-1/2 -translate-x-1/2 w-3 h-3 bg-red-900 rounded-full"></div>
                          </div>
                      </div>
-
-                     {/* Right Wing Entrances */}
                      <div className="flex gap-8">
                          {[1,2,3].map(i => (
                              <div key={`r-${i}`} className="w-10 h-8 bg-[#222] border-x border-t border-[#444] flex relative group">
@@ -391,7 +330,6 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
              </>
          )}
 
-         {/* Room Label */}
          {room.type !== RoomType.LOBBY && room.type !== RoomType.STAIRS && (
              <span className={`font-bold px-1 rounded shadow-sm text-xs drop-shadow-md z-10 transition-colors duration-1000 
                 ${isOccupied ? 'bg-white/40 text-black' : 'bg-black/40 text-white/40'}`}>
@@ -415,7 +353,6 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
         onClick={handleClick}
         onMouseLeave={() => setHover(-1, -1)}
        >
-          {/* Stars */}
           <div 
             className="absolute inset-0 pointer-events-none transition-opacity duration-1000" 
             style={{
@@ -429,35 +366,27 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
             }}
           />
 
-          {/* Ground */}
           <div className="absolute bottom-0 w-full h-[4px] bg-[#5a4d41] z-0" style={{bottom: -4}} />
 
-          {/* 1. RENDER STANDARD ROOMS (Bottom Layer) */}
           {standardRooms.map(renderRoom)}
-
-          {/* 2. RENDER STAIRS (Overlay Layer) */}
           {stairRooms.map(renderRoom)}
 
-          {/* Elevators (Shafts + Cars) */}
-          {gameState.elevators.map(ev => {
+          {/* SHAFT BACKGROUNDS */}
+          {uniqueShafts.map(ev => {
              const shaftHeight = (ev.maxFloor - ev.minFloor + 1) * FLOOR_HEIGHT_PX;
              const bottomPos = (ev.minFloor - 1) * FLOOR_HEIGHT_PX;
-             const isFull = ev.passengers.length >= ev.capacity;
-             
-             // Calculate all floors this shaft covers
              const coveredFloors = Array.from({length: ev.maxFloor - ev.minFloor + 1}, (_, i) => ev.minFloor + i);
              const shaftWidthPx = ROOM_STATS[RoomType.ELEVATOR_SHAFT].width * CELL_WIDTH;
 
              return (
-               <div key={ev.id} className="absolute pointer-events-none z-10"
+               <div key={`shaft-${ev.x}`} className="absolute pointer-events-none z-10"
                 style={{
-                  left: ev.x, // x is already pixel coord from shaft placement
+                  left: ev.x, 
                   bottom: bottomPos,
                   width: shaftWidthPx,
                   height: shaftHeight,
                 }}
                >
-                 {/* Shaft Backgrounds (Per Floor) */}
                  {coveredFloors.map(f => (
                      <div key={f} 
                         className="absolute w-full border-x-2 border-[#333] bg-black/20 flex items-center justify-center"
@@ -471,80 +400,80 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
                         </span>
                      </div>
                  ))}
-
-                 {/* CABLES - SIDE CABLES ONLY (Center removed) */}
                  <div className="absolute left-1/3 top-0 bottom-0 w-[1px] bg-black/20 z-0"></div>
                  <div className="absolute right-1/3 top-0 bottom-0 w-[1px] bg-black/20 z-0"></div>
-                 
-                 {/* Car */}
-                 <div className="absolute w-[34px] h-[36px] bg-[#902e2e] border border-black left-1/2 -translate-x-1/2 transition-none shadow-md z-30"
-                    style={{
-                      bottom: ev.currentY - bottomPos + 2 // Relative to shaft bottom
-                    }}
-                 >
-                    {/* Passenger Silhouettes Container */}
-                    <div className="absolute inset-0 flex flex-wrap content-end justify-center px-[2px] pb-[1px] gap-[1px] z-10 overflow-hidden">
-                       {ev.passengers.map((pId, idx) => (
-                          <div 
-                            key={pId} 
-                            className="flex flex-col items-center"
-                          >
-                              {/* Head */}
-                              <div className="w-[3px] h-[3px] bg-black rounded-full mb-[0.5px]"></div>
-                              {/* Body - using index for deterministic variation */}
-                              <div 
-                                className="w-[4px] bg-black rounded-t-[1px]"
-                                style={{
-                                  height: (6 + (idx % 3)) + 'px'
-                                }}
-                              />
-                          </div>
-                       ))}
-                    </div>
-
-                    {/* Glass Door / Shine Effect */}
-                    <div className={`absolute inset-0 bg-blue-200 pointer-events-none z-20 transition-all duration-200
-                        ${ev.state === ElevatorState.OPEN ? 'opacity-0 w-0' : 'opacity-20 w-full'}
-                    `} style={{borderRight: '1px solid rgba(255,255,255,0.4)'}}></div>
-                    
-                    {/* Status Light */}
-                     <div className={`absolute top-0 right-0 w-1.5 h-1.5 z-30 ${isFull ? 'bg-red-500 animate-pulse' : 'bg-green-500'}`}></div>
-                 </div>
                </div>
              )
           })}
 
-          {/* People - Filtered so working people are invisible (handled by room visuals) */}
+          {/* ELEVATOR CARS */}
+          {gameState.elevators.map(ev => {
+             const bottomPos = (ev.minFloor - 1) * FLOOR_HEIGHT_PX;
+             const isFull = ev.passengers.length >= ev.capacity;
+             const shaftWidthPx = ROOM_STATS[RoomType.ELEVATOR_SHAFT].width * CELL_WIDTH;
+
+             return (
+                 <div key={ev.id} className="absolute pointer-events-none z-30"
+                    style={{
+                      left: ev.x, 
+                      bottom: bottomPos,
+                      width: shaftWidthPx,
+                      height: 0, 
+                    }}
+                 >
+                     <div className="absolute w-[34px] h-[36px] bg-[#902e2e] border border-black left-1/2 -translate-x-1/2 transition-none shadow-md"
+                        style={{
+                          bottom: ev.currentY - bottomPos + 2 
+                        }}
+                     >
+                        <div className="absolute inset-0 flex flex-wrap content-end justify-center px-[2px] pb-[1px] gap-[1px] z-10 overflow-hidden">
+                           {ev.passengers.map((pId, idx) => (
+                              <div key={pId} className="flex flex-col items-center">
+                                  <div className="w-[3px] h-[3px] bg-black rounded-full mb-[0.5px]"></div>
+                                  <div 
+                                    className="w-[4px] bg-black rounded-t-[1px]"
+                                    style={{ height: (6 + (idx % 3)) + 'px' }}
+                                  />
+                              </div>
+                           ))}
+                        </div>
+
+                        <div className={`absolute inset-0 bg-blue-200 pointer-events-none z-20 transition-all duration-200
+                            ${ev.state === ElevatorState.OPEN ? 'opacity-0 w-0' : 'opacity-20 w-full'}
+                        `} style={{borderRight: '1px solid rgba(255,255,255,0.4)'}}></div>
+                        
+                         <div className={`absolute top-0 right-0 w-1.5 h-1.5 z-30 ${isFull ? 'bg-red-500 animate-pulse' : 'bg-green-500'}`}></div>
+                         
+                         {ev.returnFloor && ev.floor === ev.returnFloor && ev.state === ElevatorState.IDLE && (
+                            <div className="absolute bottom-0 left-0 w-1 h-1 bg-yellow-400"></div>
+                         )}
+                     </div>
+                 </div>
+             )
+          })}
+
+          {/* PEOPLE */}
           {gameState.people.map(p => {
-             // If inside elevator, don't render (they are now silhouettes inside the car)
              if (p.state === PersonState.RIDING_ELEVATOR) return null;
-             // If working, don't render
              if (p.state === PersonState.WORKING) return null;
 
              const bottomPos = (p.floor - 1) * FLOOR_HEIGHT_PX;
              
-             // STAIRS RENDER LOGIC
-             // We use precise Lerp to move the person along the switchback vectors
              if (p.state === PersonState.USING_STAIRS) {
                 const isGoingUp = p.targetFloor > p.floor;
-                const progress = 1 - (p.stateTimer / 60); // 0 -> 1
+                const progress = 1 - (p.stateTimer / 60);
 
-                // Stair Geometry (Must match SVG)
                 const stairWidth = ROOM_STATS[RoomType.STAIRS].width * CELL_WIDTH; 
                 const xLeft = 15;
                 const xRight = stairWidth - 15;
                 const yBottom = 0;
-                const yMid = 20; // 50% height
-                const yTop = 40; // 100% height
+                const yMid = 20; 
+                const yTop = 40; 
 
                 let xOffset = 0;
                 let yOffset = 0;
 
-                // Path Calculation
                 if (isGoingUp) {
-                    // Floor 1 -> 2. Moving UP.
-                    // 1st Half: Left-Bottom -> Right-Mid
-                    // 2nd Half: Right-Mid -> Left-Top
                     if (progress < 0.5) {
                         const t = progress / 0.5;
                         xOffset = xLeft + (xRight - xLeft) * t;
@@ -555,24 +484,17 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
                         yOffset = yMid + (yTop - yMid) * t;
                     }
                 } else {
-                    // Floor 2 -> 1. Moving DOWN.
-                    // Person base is Floor 2 (at +40px relative to floor 1).
-                    // We need negative offsets to go down.
-                    // 1st Half: Left-Top -> Right-Mid (Relative to Floor 2 base)
-                    // Visual Start: 0 (Top of SVG is 0 relative to Floor 2 base)
-                    
                     if (progress < 0.5) {
                         const t = progress / 0.5;
                         xOffset = xLeft + (xRight - xLeft) * t;
-                        yOffset = 0 + (-20 - 0) * t; // Down 20px
+                        yOffset = 0 + (-20 - 0) * t; 
                     } else {
                         const t = (progress - 0.5) / 0.5;
                         xOffset = xRight + (xLeft - xRight) * t;
-                        yOffset = -20 + (-40 - (-20)) * t; // Down another 20px
+                        yOffset = -20 + (-40 - (-20)) * t; 
                     }
                 }
 
-                // Snap X to the stair room location
                 const stairRoom = gameState.rooms.find(r => r.id === p.usingStairId);
                 let finalX = p.x;
                 if (stairRoom) {
@@ -604,16 +526,8 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
                    bottom: bottomPos + 2,
                  }}
                >
-                  {/* Body */}
-                  <div 
-                    className="w-full h-full rounded-sm border border-black/30"
-                    style={{ backgroundColor: p.color }}
-                  ></div>
-                  
-                  {/* Head */}
+                  <div className="w-full h-full rounded-sm border border-black/30" style={{ backgroundColor: p.color }}></div>
                   <div className="absolute -top-[5px] left-1/2 -translate-x-1/2 w-[6px] h-[6px] bg-[#ffdbac] rounded-full border border-black/30"></div>
-                  
-                  {/* Idle Indicator (Stuck) */}
                   {p.state === PersonState.IDLE && (
                       <div className="absolute -top-[14px] left-1/2 -translate-x-1/2 text-[10px] font-bold text-gray-600 animate-pulse">?</div>
                   )}
@@ -621,27 +535,21 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
              );
           })}
           
-          {/* Placement Ghost */}
           {gameState.selectedTool && hoverX >= 0 && hoverY > 0 && (
             gameState.selectedTool === 'DEMOLISH' ? (
                 demolishTarget ? (
-                   // DEMOLISH TARGET HIGHLIGHT (Full size)
                    <div 
                     className="absolute z-50 pointer-events-none bg-red-600/50 border-4 border-red-600 animate-pulse flex items-center justify-center"
                     style={{
-                        // Determine positioning based on what we are targeting
                         left: 'width' in demolishTarget 
-                            ? (demolishTarget as Room).x * CELL_WIDTH // Room
-                            : (demolishTarget as Elevator).x,          // Elevator (already px)
-                        
+                            ? (demolishTarget as Room).x * CELL_WIDTH 
+                            : (demolishTarget as Elevator).x,
                         bottom: 'minFloor' in demolishTarget
-                            ? ((demolishTarget as Elevator).minFloor - 1) * FLOOR_HEIGHT_PX // Elevator
-                            : ((demolishTarget as Room).floor - 1) * FLOOR_HEIGHT_PX,       // Room
-                        
+                            ? ((demolishTarget as Elevator).minFloor - 1) * FLOOR_HEIGHT_PX 
+                            : ((demolishTarget as Room).floor - 1) * FLOOR_HEIGHT_PX,
                         width: 'width' in demolishTarget
                             ? (demolishTarget as Room).width * CELL_WIDTH 
                             : ROOM_STATS[RoomType.ELEVATOR_SHAFT].width * CELL_WIDTH,
-                        
                         height: 'maxFloor' in demolishTarget
                             ? ((demolishTarget as Elevator).maxFloor - (demolishTarget as Elevator).minFloor + 1) * FLOOR_HEIGHT_PX
                             : FLOOR_HEIGHT_PX
@@ -650,7 +558,6 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
                        <span className="text-white font-bold drop-shadow-md text-xl bg-black/50 px-2 rounded">DEMOLISH</span>
                    </div>
                 ) : (
-                    // Demolish Cursor (Nothing targeted)
                     <div 
                       className={`absolute pointer-events-none border-2 border-dashed border-red-500 z-50 flex items-center justify-center opacity-50`}
                       style={{
@@ -663,7 +570,6 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
                     </div>
                 )
             ) : (
-                // Build Ghost
                 <div 
                   className={`absolute pointer-events-none border-2 z-50 transition-colors duration-100 flex items-center justify-center
                     ${ghostValid ? 'opacity-80' : 'opacity-60 bg-red-500/50 border-red-200'}
@@ -677,7 +583,6 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
                       borderStyle: ghostValid ? 'solid' : 'dashed'
                   }}
                 >
-                    {/* Visual indicator for invalid placement */}
                     {!ghostValid && <span className="text-white font-bold drop-shadow-md text-xs p-1 text-center bg-black/50">{ghostReason}</span>}
                     {ghostValid && <span className="text-black/50 font-bold">{ROOM_STATS[gameState.selectedTool as RoomType].name}</span>}
                 </div>
