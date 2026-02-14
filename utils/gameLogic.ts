@@ -156,51 +156,135 @@ function findRoute(state: GameState, currentFloor: number, currentX: number, tar
 
     const floorDiff = Math.abs(targetFloor - currentFloor);
     const direction = targetFloor > currentFloor ? 1 : -1;
+    const isGoingUp = direction === 1;
 
+    // --- 1. Evaluate Stairs ---
+    // Rule: Stairs are preferred for distances <= 2 floors, acceptable for <= 4, hated for > 4.
+    // Connectivity: We only look for the stairs that allow the IMMEDIATE step (current floor -> next floor).
+    
+    // UP: Stairs must be on currentFloor.
+    // DOWN: Stairs must be on currentFloor - 1 (the floor below connects to this one).
+    const relevantStairFloor = isGoingUp ? currentFloor : currentFloor - 1;
+    const stairsOnFloor = state.rooms.filter(r => r.type === RoomType.STAIRS && r.floor === relevantStairFloor);
+    
+    let bestStairOption: { id: string, x: number, cost: number } | null = null;
+
+    if (stairsOnFloor.length > 0) {
+        // Find closest stair room
+        const sortedStairs = stairsOnFloor.map(r => {
+             const stairX = (r.x * CELL_WIDTH) + (r.width * CELL_WIDTH / 2);
+             const dist = Math.abs(stairX - currentX);
+             return { r, dist, x: stairX };
+        }).sort((a,b) => a.dist - b.dist);
+
+        const closestStair = sortedStairs[0];
+        
+        // Cost Formula for Stairs
+        // 1. Walk Cost: Heavy penalty for horizontal distance to prevent cross-map trekking
+        //    Factor 3.0 means walking 100px horizontally costs 300 "effort units"
+        const walkCost = closestStair.dist * 3.0; 
+        
+        // 2. Vertical Effort: The physical exertion of climbing
+        // INCREASED BASE from 4000 to 5000 to simulate general laziness
+        let climbCost = 5000 * floorDiff; 
+
+        // 3. Distance Discount: It is exponentially easier to walk 1 floor than 10
+        // INCREASED FACTORS: previously 0.02 (2%) -> now 0.1 (10%)
+        if (floorDiff <= 2) {
+            climbCost *= 0.1; // 500 per floor. Still cheap, but not "free"
+        } else if (floorDiff <= 4) {
+            climbCost *= 0.8; // 4000 per floor. Discourages 3-4 floor walks unless desperation
+        } else {
+            climbCost *= 4.0; // Punitive
+        }
+
+        // 4. Laziness Factor: Base inertia to use stairs vs standing and waiting
+        const laziness = 300;
+
+        const totalStairCost = walkCost + climbCost + laziness;
+
+        bestStairOption = { 
+            id: closestStair.r.id, 
+            x: closestStair.x, 
+            cost: totalStairCost
+        };
+    }
+
+    // --- 2. Evaluate Elevators ---
+    
     const minF = Math.min(currentFloor, targetFloor);
     const maxF = Math.max(currentFloor, targetFloor);
-    
-    // Find valid shafts (not specific cars)
+
+    // Find valid shafts that cover the range required
     const validShaftsX = Array.from(new Set(state.elevators
         .filter(e => e.minFloor <= minF && e.maxFloor >= maxF)
         .map(e => e.x)));
-    
-    const relevantStairFloor = direction === 1 ? currentFloor : currentFloor - 1;
-    const stairs = state.rooms.filter(r => r.type === RoomType.STAIRS && r.floor === relevantStairFloor);
 
-    // Evaluate Shafts
-    let bestShaftX: number | undefined;
-    let minShaftCost = Infinity;
+    let bestElevatorOption: { shaftX: number, cost: number } | null = null;
 
-    validShaftsX.forEach(shaftX => {
-        const walkDist = Math.abs(shaftX - currentX);
-        // Estimate wait time based on number of cars in shaft and load
-        const carsInShaft = state.elevators.filter(e => e.x === shaftX);
-        const avgLoad = carsInShaft.reduce((acc, e) => acc + e.passengers.length, 0) / carsInShaft.length;
-        
-        // More cars = lower cost, High load = higher cost
-        const waitHeuristic = (avgLoad * 20) + (1000 / carsInShaft.length); 
-        const totalCost = walkDist + waitHeuristic;
+    if (validShaftsX.length > 0) {
+        let minElevCost = Infinity;
+        let bestShaft = -1;
 
-        if (totalCost < minShaftCost) {
-            minShaftCost = totalCost;
-            bestShaftX = shaftX;
+        validShaftsX.forEach(shaftX => {
+            const shaftCars = state.elevators.filter(e => e.x === shaftX);
+            const shaftXCenter = shaftX + (ROOM_STATS[RoomType.ELEVATOR_SHAFT].width * CELL_WIDTH / 2);
+            const walkDist = Math.abs(shaftXCenter - currentX);
+
+            // Queue Estimate: How many people are waiting here?
+            const peopleInQueue = state.people.filter(p => 
+                p.state === PersonState.WAITING_FOR_ELEVATOR && 
+                p.waitingAtShaftX === shaftX && 
+                p.floor === currentFloor
+            ).length;
+
+            // Wait Time Heuristic
+            
+            // 1. Walk Cost: Standard weight
+            const walkCost = walkDist * 1.0; 
+
+            // 2. Wait Cost: Time spent standing there
+            // Base penalty for "waiting" vs "moving"
+            let waitPenalty = 1500; 
+
+            // If a car is literally right there and open, it's very attractive
+            const isCarReady = shaftCars.some(c => c.floor === currentFloor && c.state === ElevatorState.OPEN && c.passengers.length < c.capacity);
+            if (isCarReady) waitPenalty = 200;
+
+            // 3. Queue Cost
+            const queueCost = peopleInQueue * 600; // Each person ahead adds significant "perceived" wait
+
+            // 4. Service Quality (How many cars in shaft?)
+            // More cars = more reliable, lowers perceived risk
+            const reliabilityDiscount = Math.max(1, Math.sqrt(shaftCars.length));
+            
+            const totalElevCost = walkCost + ((waitPenalty + queueCost) / reliabilityDiscount);
+
+            if (totalElevCost < minElevCost) {
+                minElevCost = totalElevCost;
+                bestShaft = shaftX;
+            }
+        });
+
+        if (bestShaft !== -1) {
+            bestElevatorOption = { shaftX: bestShaft, cost: minElevCost };
         }
-    });
-
-    // Evaluate Stairs
-    const bestStair = stairs.sort((a,b) => Math.abs((a.x * CELL_WIDTH) - currentX) - Math.abs((b.x * CELL_WIDTH) - currentX))[0];
-    let stairCost = Infinity;
-    if (bestStair) {
-        stairCost = Math.abs((bestStair.x * CELL_WIDTH) - currentX) + (floorDiff * 150);
     }
 
-    if (minShaftCost === Infinity && stairCost === Infinity) return null;
+    // --- 3. Final Decision ---
 
-    if (stairCost < minShaftCost) {
-        return { type: 'STAIRS', id: bestStair.id, x: bestStair.x * CELL_WIDTH };
+    // If both unavailable
+    if (!bestStairOption && !bestElevatorOption) return null;
+
+    // If one unavailable
+    if (!bestStairOption) return { type: 'ELEVATOR', shaftX: bestElevatorOption!.shaftX };
+    if (!bestElevatorOption) return { type: 'STAIRS', id: bestStairOption.id, x: bestStairOption.x };
+
+    // Compare
+    if (bestStairOption.cost < bestElevatorOption.cost) {
+        return { type: 'STAIRS', id: bestStairOption.id, x: bestStairOption.x };
     } else {
-        return { type: 'ELEVATOR', shaftX: bestShaftX! };
+        return { type: 'ELEVATOR', shaftX: bestElevatorOption!.shaftX };
     }
 }
 
@@ -486,12 +570,27 @@ function moveElevator(ev: Elevator, allPeople: Person[]): Elevator {
 // --- PERSON LOGIC ---
 
 function updatePerson(p: Person, state: GameState): Person {
-  // 0. Update Patience
+  // 0. Update Patience & Re-route
   if (p.state === PersonState.WAITING_FOR_ELEVATOR) {
       p.waitingTick++;
       const MAX_PATIENCE = 1500; 
       const stressFactor = Math.min(1, p.waitingTick / MAX_PATIENCE);
       p.color = lerpColor(p.baseColor, '#FF0000', stressFactor);
+
+      // Frustration Logic: If waiting too long, try to find stairs
+      // INCREASED THRESHOLD: Was 500, now 800 to prevent early quitting
+      if (p.waitingTick > 800 && p.waitingTick % 200 === 0) {
+           const altRoute = findRoute(state, p.floor, p.x, p.targetFloor);
+           if (altRoute && altRoute.type === 'STAIRS') {
+                // Rage quit queue -> walk to stairs
+                p.state = PersonState.WALKING_TO_STAIRS;
+                p.usingStairId = altRoute.id;
+                p.targetX = altRoute.x + (ROOM_STATS[RoomType.STAIRS].width * CELL_WIDTH / 2);
+                p.waitingAtShaftX = undefined;
+                p.waitingTick = 0;
+           }
+      }
+
   } else if (p.color !== p.baseColor && p.state !== PersonState.LEAVING) {
       p.color = p.baseColor;
       p.waitingTick = 0;
