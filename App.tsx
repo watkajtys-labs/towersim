@@ -62,6 +62,17 @@ const App: React.FC = () => {
     };
   }, []);
 
+  // Global Key Handler for Escape
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setGameState(prev => ({ ...prev, selectedTool: null }));
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
   // Initial Scroll to Lobby (Bottom)
   useEffect(() => {
     if (scrollContainerRef.current) {
@@ -242,6 +253,7 @@ const App: React.FC = () => {
                setHover={setHover}
                officeTexture={null}
                onElevatorClick={handleElevatorClick}
+               onCancelTool={() => handleSelectTool(null)}
              />
           </div>
       </div>

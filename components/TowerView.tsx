@@ -585,6 +585,7 @@ interface TowerViewProps {
   setHover: (x: number, y: number) => void;
   officeTexture: string | null;
   onElevatorClick: (id: string) => void;
+  onCancelTool: () => void;
 }
 
 const TowerView: React.FC<TowerViewProps> = ({ 
@@ -594,7 +595,8 @@ const TowerView: React.FC<TowerViewProps> = ({
     hoverY, 
     setHover, 
     officeTexture,
-    onElevatorClick 
+    onElevatorClick,
+    onCancelTool 
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -646,6 +648,13 @@ const TowerView: React.FC<TowerViewProps> = ({
     }
   };
 
+  const handleContextMenu = (e: React.MouseEvent) => {
+    if (gameState.selectedTool) {
+        e.preventDefault();
+        onCancelTool();
+    }
+  };
+
   const totalHeight = MAX_FLOORS * FLOOR_HEIGHT_PX;
 
   return (
@@ -658,6 +667,7 @@ const TowerView: React.FC<TowerViewProps> = ({
         style={{ width: TOWER_WIDTH_PX, height: totalHeight }}
         onMouseMove={handleMouseMove}
         onClick={handleClick}
+        onContextMenu={handleContextMenu}
         onMouseLeave={() => setHover(-1, -1)}
        >
           <SkyLayer hour={gameState.hour} time={gameState.time} />
