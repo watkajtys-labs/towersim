@@ -22,6 +22,7 @@ export const ROOM_STATS: Record<RoomType, {
   capacity: number;
 }> = {
   [RoomType.LOBBY]: { cost: 0, width: 40, name: 'Lobby', income: 0, color: '#a0a0a0', capacity: 100 },
+  [RoomType.SKYLOBBY]: { cost: 500, width: 4, name: 'Skylobby', income: 0, color: '#808090', capacity: 50 },
   [RoomType.ELEVATOR_SHAFT]: { cost: 2000, width: 1, name: 'Elevator', income: -50, color: '#505050', capacity: 20 },
   [RoomType.OFFICE]: { cost: 1000, width: 4, name: 'Office', income: 150, color: '#e0e0ff', capacity: 6 },
   [RoomType.CONDO]: { cost: 8000, width: 6, name: 'Condo', income: 50, color: '#ffe0e0', capacity: 4 },

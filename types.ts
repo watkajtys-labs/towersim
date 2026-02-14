@@ -1,6 +1,7 @@
 
 export enum RoomType {
   LOBBY = 'LOBBY',
+  SKYLOBBY = 'SKYLOBBY',
   OFFICE = 'OFFICE',
   CONDO = 'CONDO',
   RETAIL = 'RETAIL',

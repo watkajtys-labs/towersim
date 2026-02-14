@@ -152,19 +152,23 @@ type TransportOption =
   | { type: 'STAIRS', id: string, x: number } 
   | null;
 
-function findRoute(state: GameState, currentFloor: number, currentX: number, targetFloor: number): TransportOption {
-    if (currentFloor === targetFloor) return null;
+// Helper: Can any single elevator take us from f1 to f2?
+function canConnectDirectly(state: GameState, f1: number, f2: number): boolean {
+    const minF = Math.min(f1, f2);
+    const maxF = Math.max(f1, f2);
+    return state.elevators.some(e => 
+        e.minFloor <= minF && e.maxFloor >= maxF && // Physical
+        e.servicedFloors[f1 - 1] && e.servicedFloors[f2 - 1] // Zoning
+    );
+}
 
+function findDirectRoute(state: GameState, currentFloor: number, currentX: number, targetFloor: number): TransportOption {
     const floorDiff = Math.abs(targetFloor - currentFloor);
     const direction = targetFloor > currentFloor ? 1 : -1;
     const isGoingUp = direction === 1;
 
     // --- 1. Evaluate Stairs ---
     // Rule: Stairs are preferred for distances <= 2 floors, acceptable for <= 4, hated for > 4.
-    // Connectivity: We only look for the stairs that allow the IMMEDIATE step (current floor -> next floor).
-    
-    // UP: Stairs must be on currentFloor.
-    // DOWN: Stairs must be on currentFloor - 1 (the floor below connects to this one).
     const relevantStairFloor = isGoingUp ? currentFloor : currentFloor - 1;
     const stairsOnFloor = state.rooms.filter(r => r.type === RoomType.STAIRS && r.floor === relevantStairFloor);
     
@@ -215,7 +219,6 @@ function findRoute(state: GameState, currentFloor: number, currentX: number, tar
              if (e.minFloor > minF || e.maxFloor < maxF) return false;
              
              // 2. Zoning Check (The car must be allowed to stop at Start AND End)
-             // servicedFloors index is (floor - 1)
              const canPickup = e.servicedFloors && e.servicedFloors[minF - 1];
              const canDropoff = e.servicedFloors && e.servicedFloors[maxF - 1];
              
@@ -234,7 +237,7 @@ function findRoute(state: GameState, currentFloor: number, currentX: number, tar
             const shaftXCenter = shaftX + (ROOM_STATS[RoomType.ELEVATOR_SHAFT].width * CELL_WIDTH / 2);
             const walkDist = Math.abs(shaftXCenter - currentX);
 
-            // Queue Estimate: How many people are waiting here?
+            // Queue Estimate
             const peopleInQueue = state.people.filter(p => 
                 p.state === PersonState.WAITING_FOR_ELEVATOR && 
                 p.waitingAtShaftX === shaftX && 
@@ -245,7 +248,7 @@ function findRoute(state: GameState, currentFloor: number, currentX: number, tar
             const walkCost = walkDist * 1.0; 
             let waitPenalty = 1500; 
 
-            // If a car is literally right there and open, it's very attractive
+            // If a car is literally right there and open
             const isCarReady = shaftCars.some(c => c.floor === currentFloor && c.state === ElevatorState.OPEN && c.passengers.length < c.capacity);
             if (isCarReady) waitPenalty = 200;
 
@@ -280,6 +283,48 @@ function findRoute(state: GameState, currentFloor: number, currentX: number, tar
     } else {
         return { type: 'ELEVATOR', shaftX: bestElevatorOption!.shaftX };
     }
+}
+
+function findRoute(state: GameState, currentFloor: number, currentX: number, targetFloor: number): TransportOption {
+    if (currentFloor === targetFloor) return null;
+
+    // 1. Try Direct Route first (Preferred)
+    const directOption = findDirectRoute(state, currentFloor, currentX, targetFloor);
+    if (directOption) return directOption;
+
+    // 2. Try Multi-Leg Route (Transfer at Lobby/Skylobby)
+    // Find all transfer floors (Floors with Lobby or Skylobby)
+    const transferFloors = state.rooms
+        .filter(r => (r.type === RoomType.LOBBY || r.type === RoomType.SKYLOBBY) && r.floor !== currentFloor && r.floor !== targetFloor)
+        .map(r => r.floor);
+
+    // Remove duplicates
+    const uniqueTransferFloors = Array.from(new Set(transferFloors));
+
+    // Heuristic: Sort transfer floors by proximity to Target first, then proximity to Current
+    // This encourages taking the longest possible first leg towards the destination
+    uniqueTransferFloors.sort((a, b) => {
+        const distA = Math.abs(targetFloor - a);
+        const distB = Math.abs(targetFloor - b);
+        return distA - distB;
+    });
+
+    for (const tFloor of uniqueTransferFloors) {
+        // Can we get from Current -> Transfer?
+        const canLeg1 = canConnectDirectly(state, currentFloor, tFloor);
+        // Can we get from Transfer -> Target?
+        const canLeg2 = canConnectDirectly(state, tFloor, targetFloor);
+
+        if (canLeg1 && canLeg2) {
+             // Valid path found: Current -> Transfer -> Target
+             // We only return the immediate route (Leg 1)
+             // The person will recalculate upon arrival at the Skylobby
+             return findDirectRoute(state, currentFloor, currentX, tFloor);
+        }
+    }
+
+    // No route found
+    return null;
 }
 
 // --- MAIN LOOP ---
@@ -721,7 +766,11 @@ function updatePerson(p: Person, state: GameState): Person {
               // 1.5 Strict Zoning Check: MUST service current floor to pick up
               if (!e.servicedFloors[p.floor - 1]) return false;
               
-              // 1.6 Strict Zoning Check: MUST service target floor
+              // 1.6 Strict Zoning Check: MUST service target floor (OR a transfer floor?)
+              // Simplified: For boarding, we trust the routing. If route said "Take this shaft to X",
+              // then the car must allow going to X.
+              // Note: If this is a transfer, p.targetFloor might be the Skylobby, not final destination.
+              // The `assignTransportOrLeave` handles setting the intermediate target.
               if (!e.servicedFloors[p.targetFloor - 1]) return false; 
 
               // 2. Directional Logic
@@ -777,19 +826,33 @@ function updatePerson(p: Person, state: GameState): Person {
               elevator.doorTimer = 0; 
               p.x = elevator.x + (CELL_WIDTH / 2);
 
-              if (p.targetFloor === 1 && !p.destinationRoomId) {
-                  p.state = PersonState.LEAVING;
-                  p.targetX = -100;
-              } else {
+              // Check if we are at final destination or just a transfer
+              if (p.destinationRoomId) {
                   const room = state.rooms.find(r => r.id === p.destinationRoomId);
-                  if (room) {
+                  
+                  // Are we on the correct floor for the final room?
+                  if (room && room.floor === p.floor) {
                       p.state = PersonState.WALKING_TO_ROOM;
                       p.targetX = (room.x * CELL_WIDTH) + 20;
+                  } else if (room) {
+                      // We are not at the target floor yet (Transfer!)
+                      // Recalculate route from here to final dest
+                      // IMPORTANT: Restore the actual final target floor for calculation
+                      p.targetFloor = room.floor;
+                      assignTransportOrLeave(state, p, room.floor);
                   } else {
+                      // Room gone?
                       p.state = PersonState.LEAVING;
                       p.targetX = -100;
+                  }
+              } else {
+                  // Leaving mode
+                  if (p.floor === 1) {
+                      p.state = PersonState.LEAVING;
+                      p.targetX = -100;
+                  } else {
+                      // Transferring to get to floor 1?
                       p.targetFloor = 1;
-                      p.destinationRoomId = undefined;
                       assignTransportOrLeave(state, p, 1);
                   }
               }
@@ -843,11 +906,46 @@ function assignTransportOrLeave(state: GameState, p: Person, targetFloor: number
         if (route.type === 'ELEVATOR') {
             p.state = PersonState.WALKING_TO_ELEVATOR;
             p.waitingAtShaftX = route.shaftX;
+            // Set intermediate target floor if necessary (handled by the route finding returning a leg)
+            // But wait, p.targetFloor is currently the FINAL destination.
+            // We need to know the INTERMEDIATE destination.
+            // Route logic needs to tell us "take elevator at X to floor Y".
+            // Since findRoute currently just returns the Transport Option (Shaft X),
+            // we have to infer the target floor or trust the elevator will take us to the 'transfer' floor.
+            
+            // Correction: p.targetFloor is used by `updatePerson` to board the elevator.
+            // If we are transferring, p.targetFloor MUST be the transfer floor.
+            
+            // Recalculate route to get the immediate target floor?
+            // Expensive. Let's adjust findRoute to return { type, id/x, targetFloor }?
+            // OR: We simply re-run the logic here quickly:
+            
+            // 1. Direct?
+            if (canConnectDirectly(state, p.floor, targetFloor)) {
+                p.targetFloor = targetFloor;
+            } else {
+                // Find the transfer floor again
+                 const transferFloors = state.rooms
+                    .filter(r => (r.type === RoomType.LOBBY || r.type === RoomType.SKYLOBBY) && r.floor !== p.floor && r.floor !== targetFloor)
+                    .map(r => r.floor);
+                 
+                 // Find the one that connects
+                 for (const tFloor of transferFloors) {
+                     if (canConnectDirectly(state, p.floor, tFloor) && canConnectDirectly(state, tFloor, targetFloor)) {
+                         p.targetFloor = tFloor;
+                         break;
+                     }
+                 }
+            }
+
             p.targetX = route.shaftX + 50 + (Math.random() * 20); 
+
         } else {
             p.state = PersonState.WALKING_TO_STAIRS;
             p.usingStairId = route.id;
             p.targetX = route.x + (ROOM_STATS[RoomType.STAIRS].width * CELL_WIDTH / 2);
+            // Stairs generally go floor by floor, so targetFloor remains final, 
+            // but the person logic handles one floor at a time.
         }
     } else {
         if (p.floor === 1) {
@@ -886,14 +984,43 @@ function spawnPerson(state: GameState) {
   const targetRoom = destinations[Math.floor(Math.random() * destinations.length)];
   const baseColor = ROOM_STATS[targetRoom.type].color;
 
-  const route = findRoute(state, 1, 0, targetRoom.floor);
+  // Initial Route Check
+  // We need to know the first leg target floor immediately to set p.targetFloor correctly
+  // logic inside assignTransportOrLeave handles finding intermediate floors, 
+  // but we are creating the person raw here.
+  
+  // Quick Hack: Create dummy person, then run assign logic? No, too messy.
+  // Replicate logic:
+  
+  let initialTargetFloor = targetRoom.floor;
+  
+  if (!canConnectDirectly(state, 1, targetRoom.floor)) {
+      const transferFloors = state.rooms
+        .filter(r => (r.type === RoomType.LOBBY || r.type === RoomType.SKYLOBBY) && r.floor !== 1 && r.floor !== targetRoom.floor)
+        .map(r => r.floor);
+        
+      for (const tFloor of transferFloors) {
+             if (canConnectDirectly(state, 1, tFloor) && canConnectDirectly(state, tFloor, targetRoom.floor)) {
+                 initialTargetFloor = tFloor;
+                 break;
+             }
+      }
+      
+      // If still no path found, abort spawn
+      if (initialTargetFloor === targetRoom.floor && !canConnectDirectly(state, 1, targetRoom.floor)) {
+          // No route possible
+          return;
+      }
+  }
+  
+  const route = findRoute(state, 1, 0, initialTargetFloor);
   if (!route) return;
 
   const newPerson: Person = {
     id: `p-${Date.now()}-${Math.random()}`,
     floor: 1,
     x: -100,
-    targetFloor: targetRoom.floor,
+    targetFloor: initialTargetFloor, // Set to intermediate if transfer needed
     waitingAtShaftX: route.type === 'ELEVATOR' ? route.shaftX : undefined,
     usingStairId: route.type === 'STAIRS' ? route.id : undefined,
     targetX: route.type === 'ELEVATOR' ? route.shaftX + 50 : route.x + 40,

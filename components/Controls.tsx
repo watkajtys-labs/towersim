@@ -1,3 +1,4 @@
+
 import React, { useState } from 'react';
 import { GameState, RoomType, ToolType } from '../types';
 import { ROOM_STATS } from '../constants';
@@ -133,6 +134,7 @@ const Controls: React.FC<ControlsProps> = ({ gameState, onSelectTool }) => {
             <div className="p-2 text-sm leading-tight bg-[#c0c0c0]">
                  <ul className="list-disc pl-4 space-y-1">
                      <li><strong>Elevators:</strong> Connect floors. Vital for movement.</li>
+                     <li><strong>Skylobby:</strong> Allows people to transfer between different elevator shafts. Use these to build taller!</li>
                      <li><strong>Offices:</strong> Generate daily income.</li>
                      <li><strong>Condos:</strong> Increase population.</li>
                      <li><strong>Shops:</strong> High income, needs foot traffic.</li>

@@ -144,6 +144,15 @@ const RoomItem = memo(({ room, isOccupied }: { room: Room, isOccupied: boolean }
              }
         }
 
+        if (type === RoomType.SKYLOBBY) {
+             return {
+                 backgroundColor: 'rgba(20, 30, 40, 0.4)', // Transparent for Skybox
+                 borderTop: '2px solid #505060',
+                 borderBottom: '2px solid #303040',
+                 boxShadow: 'inset 0 0 5px rgba(200, 230, 255, 0.2)', // Slight interior glow
+             }
+        }
+
         if (type === RoomType.STAIRS) {
           return {
               backgroundColor: 'transparent',
@@ -264,7 +273,43 @@ const RoomItem = memo(({ room, isOccupied }: { room: Room, isOccupied: boolean }
                 </>
             )}
 
-            {room.type !== RoomType.LOBBY && room.type !== RoomType.STAIRS && (
+            {room.type === RoomType.SKYLOBBY && (
+                <>
+                    {/* Glass Glint Overlay */}
+                    <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none opacity-20">
+                         <div className="w-[150%] h-full absolute -left-1/2 top-0 bg-gradient-to-r from-transparent via-blue-200/20 to-transparent -skew-x-[30deg]"></div>
+                    </div>
+
+                    {/* Window Structure */}
+                    <div className="absolute inset-0 z-10 flex">
+                        {[1, 2, 3, 4].map(i => (
+                            <div key={i} className="flex-1 h-full relative border-r border-white/10 last:border-r-0">
+                                {/* Horizontal Muntin Bar */}
+                                <div className="absolute top-[60%] w-full h-[1px] bg-[#505060]"></div>
+                                {/* Vertical Muntin Bar */}
+                                <div className="absolute left-1/2 top-0 bottom-[6px] w-[1px] bg-[#505060]"></div>
+                            </div>
+                        ))}
+                    </div>
+
+                    {/* Floor / Walkway */}
+                    <div className="absolute bottom-0 w-full h-[6px] bg-[#2a2a35] border-t border-[#404050] z-10 flex items-center justify-center shadow-md">
+                        <div className="w-full h-[2px] bg-[#802020] opacity-90"></div>
+                    </div>
+                    
+                    {/* Occasional Props */}
+                    {(room.x % 3 === 0) && (
+                         <div className="absolute bottom-[6px] left-[10px] w-4 h-3 bg-[#403020] rounded-sm border border-[#201000] z-20 flex items-end justify-center shadow-sm">
+                             <div className="w-[80%] h-[1px] bg-[#201000] mb-[1px]"></div>
+                         </div>
+                    )}
+                    {(room.x % 2 === 0) && (
+                         <div className="absolute bottom-[6px] right-[10px] w-2 h-4 bg-green-900 rounded-t-full border border-black/30 z-20"></div>
+                    )}
+                </>
+            )}
+
+            {room.type !== RoomType.LOBBY && room.type !== RoomType.SKYLOBBY && room.type !== RoomType.STAIRS && (
                 <span className={`font-bold px-1 rounded shadow-sm text-xs drop-shadow-md z-10 transition-colors duration-1000 
                 ${isOccupied ? 'bg-white/40 text-black' : 'bg-black/40 text-white/40'}`}>
                 {ROOM_STATS[room.type].name}
