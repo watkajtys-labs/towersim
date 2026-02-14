@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   GameState, 
@@ -18,6 +19,7 @@ import {
 import { tickGame, isValidPlacement } from './utils/gameLogic';
 import TowerView from './components/TowerView';
 import Controls from './components/Controls';
+import ElevatorInspector from './components/ElevatorInspector';
 
 const INITIAL_STATE: GameState = {
   money: 50000,
@@ -44,6 +46,8 @@ const INITIAL_STATE: GameState = {
 const App: React.FC = () => {
   const [gameState, setGameState] = useState<GameState>(INITIAL_STATE);
   const [hoverGrid, setHoverGrid] = useState<{x: number, y: number}>({x: -1, y: -1});
+  const [selectedElevatorId, setSelectedElevatorId] = useState<string | null>(null);
+  
   const gameLoopRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -77,7 +81,6 @@ const App: React.FC = () => {
           r.floor === floor && x >= r.x && x < r.x + r.width && r.type !== RoomType.LOBBY
         );
         
-        // Find ANY elevator at this location (one car)
         const elevatorToRemove = elevators.find(e => 
           floor >= e.minFloor && floor <= e.maxFloor &&
           x >= (e.x / CELL_WIDTH) && x < (e.x / CELL_WIDTH) + ROOM_STATS[RoomType.ELEVATOR_SHAFT].width
@@ -90,12 +93,13 @@ const App: React.FC = () => {
                  money: prev.money + Math.floor(ROOM_STATS[roomToRemove.type].cost * 0.5) // Refund 50%
              }));
         } else if (elevatorToRemove) {
-            // Remove just this one car
              setGameState(prev => ({
                  ...prev,
                  elevators: prev.elevators.filter(e => e.id !== elevatorToRemove.id),
-                 money: prev.money + 500 // Flat refund for car
+                 money: prev.money + 500 // Flat refund
              }));
+             // Deselect if we deleted the inspected elevator
+             if (selectedElevatorId === elevatorToRemove.id) setSelectedElevatorId(null);
         }
         return;
     }
@@ -105,7 +109,6 @@ const App: React.FC = () => {
     const stats = ROOM_STATS[toolType];
     if (money < stats.cost) return;
 
-    // Strict Validation Check
     const validation = isValidPlacement(gameState, x, floor, selectedTool);
     if (!validation.valid) {
       console.log("Placement blocked:", validation.reason);
@@ -115,43 +118,34 @@ const App: React.FC = () => {
     const proposedX = x;
     const proposedWidth = stats.width;
     
-    // Deduct money
     let newMoney = money - stats.cost;
     let newRooms = [...rooms];
     let newElevators = [...elevators];
 
     if (toolType === RoomType.ELEVATOR_SHAFT) {
-        // Special logic for elevators
-        // Check if there are ANY elevator shafts at this X position
         const existingShafts = elevators.filter(e => Math.abs(e.x - (proposedX * CELL_WIDTH)) < 5);
         
         if (existingShafts.length > 0) {
             const template = existingShafts[0];
             const carsInShaft = elevators.filter(e => Math.abs(e.x - template.x) < 1).length;
             
-            // LOGIC:
-            // 1. If clicking strictly inside the existing range -> ADD NEW CAR (Multi-car shaft)
-            // 2. If clicking outside (or extending edges) -> EXTEND SHAFT (All cars in shaft)
-            
             if (floor >= template.minFloor && floor <= template.maxFloor) {
-                // ADD NEW CAR - LIMIT TO 8
-                if (carsInShaft >= 8) {
-                    console.log("Max cars reached for this shaft");
-                    return; 
-                }
+                // ADD NEW CAR
+                if (carsInShaft >= 8) return; 
 
                 const newElevator: Elevator = {
-                    ...template, // Copy shaft bounds/x from the template
+                    ...template,
                     id: `elev-${Date.now()}`,
                     currentY: (floor - 1) * FLOOR_HEIGHT_PX,
                     floor: floor,
-                    returnFloor: floor, // Sets the clicked floor as the default return floor
+                    returnFloor: floor,
                     passengers: [],
                     targetFloors: [],
                     state: ElevatorState.IDLE,
                     direction: 'IDLE',
                     doorTimer: 0,
-                    idleTimer: 0
+                    idleTimer: 0,
+                    servicedFloors: Array(MAX_FLOORS).fill(true) // Initialize Zoning
                 };
                 newElevators.push(newElevator);
             } else {
@@ -159,7 +153,6 @@ const App: React.FC = () => {
                 const newMax = Math.max(template.maxFloor, floor);
                 const newMin = Math.min(template.minFloor, floor);
                 
-                // Update ALL cars in this shaft to match the new bounds
                 newElevators = newElevators.map(e => {
                     if (Math.abs(e.x - template.x) < 1) {
                         return { ...e, maxFloor: newMax, minFloor: newMin };
@@ -182,13 +175,13 @@ const App: React.FC = () => {
                 capacity: stats.capacity,
                 minFloor: floor,
                 maxFloor: floor,
-                returnFloor: 1, // Default to lobby for first car
-                idleTimer: 0
+                returnFloor: 1, 
+                idleTimer: 0,
+                servicedFloors: Array(MAX_FLOORS).fill(true) // Initialize Zoning
             };
             newElevators.push(newElevator);
         }
     } else {
-        // Standard Room
         const newRoom: Room = {
             id: `room-${Date.now()}`,
             type: toolType,
@@ -200,7 +193,6 @@ const App: React.FC = () => {
         newRooms.push(newRoom);
     }
     
-    // Update Floor Count
     const maxRoomFloor = Math.max(...newRooms.map(r => r.floor), ...newElevators.map(e => e.maxFloor));
 
     setGameState(prev => ({
@@ -209,7 +201,6 @@ const App: React.FC = () => {
         rooms: newRooms,
         elevators: newElevators,
         floorsCount: maxRoomFloor,
-        // Keep tool selected for rapid building
         selectedTool: prev.selectedTool
     }));
   };
@@ -220,18 +211,28 @@ const App: React.FC = () => {
 
   const handleSelectTool = (tool: ToolType | null) => {
       setGameState(prev => ({...prev, selectedTool: tool}));
+      if (tool !== null) setSelectedElevatorId(null); // Close inspector when picking tool
+  };
+
+  const handleElevatorClick = (id: string) => {
+      setSelectedElevatorId(id);
+  };
+
+  const handleUpdateElevator = (id: string, updates: Partial<Elevator>) => {
+      setGameState(prev => ({
+          ...prev,
+          elevators: prev.elevators.map(e => e.id === id ? { ...e, ...updates } : e)
+      }));
   };
 
   return (
     <div className="flex flex-col h-screen w-screen bg-[#404040]">
         
       {/* Scrollable Viewport */}
-      {/* Padded to accommodate fixed sidebar (left) and bars (top/bottom) */}
       <div 
         ref={scrollContainerRef}
         className="flex-1 overflow-auto relative pb-8 pt-10 pl-20"
       >
-          {/* Centering Wrapper */}
           <div className="min-w-[1200px] min-h-[2000px] flex justify-center pt-20">
              <TowerView 
                gameState={gameState} 
@@ -240,6 +241,7 @@ const App: React.FC = () => {
                hoverY={hoverGrid.y}
                setHover={setHover}
                officeTexture={null}
+               onElevatorClick={handleElevatorClick}
              />
           </div>
       </div>
@@ -248,6 +250,16 @@ const App: React.FC = () => {
         gameState={gameState} 
         onSelectTool={handleSelectTool} 
       />
+
+      {selectedElevatorId && (
+          <ElevatorInspector 
+             selectedId={selectedElevatorId}
+             elevators={gameState.elevators}
+             people={gameState.people}
+             onClose={() => setSelectedElevatorId(null)}
+             onUpdate={handleUpdateElevator}
+          />
+      )}
     </div>
   );
 };

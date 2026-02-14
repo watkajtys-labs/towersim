@@ -1,3 +1,4 @@
+
 export enum RoomType {
   LOBBY = 'LOBBY',
   OFFICE = 'OFFICE',
@@ -75,6 +76,7 @@ export interface Elevator {
   minFloor: number;
   returnFloor: number; // Floor to return to when idle
   idleTimer: number; // Ticks spent idle
+  servicedFloors: boolean[]; // Index 0 = Floor 1. True if this car stops at this floor.
 }
 
 export interface GameState {

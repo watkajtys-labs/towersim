@@ -1,3 +1,4 @@
+
 import { 
   GameState, 
   Person, 
@@ -180,25 +181,17 @@ function findRoute(state: GameState, currentFloor: number, currentX: number, tar
         const closestStair = sortedStairs[0];
         
         // Cost Formula for Stairs
-        // 1. Walk Cost: Heavy penalty for horizontal distance to prevent cross-map trekking
-        //    Factor 3.0 means walking 100px horizontally costs 300 "effort units"
         const walkCost = closestStair.dist * 3.0; 
-        
-        // 2. Vertical Effort: The physical exertion of climbing
-        // INCREASED BASE from 4000 to 5000 to simulate general laziness
         let climbCost = 5000 * floorDiff; 
 
-        // 3. Distance Discount: It is exponentially easier to walk 1 floor than 10
-        // INCREASED FACTORS: previously 0.02 (2%) -> now 0.1 (10%)
         if (floorDiff <= 2) {
-            climbCost *= 0.1; // 500 per floor. Still cheap, but not "free"
+            climbCost *= 0.1; 
         } else if (floorDiff <= 4) {
-            climbCost *= 0.8; // 4000 per floor. Discourages 3-4 floor walks unless desperation
+            climbCost *= 0.8; 
         } else {
-            climbCost *= 4.0; // Punitive
+            climbCost *= 4.0; 
         }
 
-        // 4. Laziness Factor: Base inertia to use stairs vs standing and waiting
         const laziness = 300;
 
         const totalStairCost = walkCost + climbCost + laziness;
@@ -215,9 +208,19 @@ function findRoute(state: GameState, currentFloor: number, currentX: number, tar
     const minF = Math.min(currentFloor, targetFloor);
     const maxF = Math.max(currentFloor, targetFloor);
 
-    // Find valid shafts that cover the range required
+    // Find valid shafts that cover the range required AND are zoned for it
     const validShaftsX = Array.from(new Set(state.elevators
-        .filter(e => e.minFloor <= minF && e.maxFloor >= maxF)
+        .filter(e => {
+             // 1. Physical Connectivity Check
+             if (e.minFloor > minF || e.maxFloor < maxF) return false;
+             
+             // 2. Zoning Check (The car must be allowed to stop at Start AND End)
+             // servicedFloors index is (floor - 1)
+             const canPickup = e.servicedFloors && e.servicedFloors[minF - 1];
+             const canDropoff = e.servicedFloors && e.servicedFloors[maxF - 1];
+             
+             return canPickup && canDropoff;
+        })
         .map(e => e.x)));
 
     let bestElevatorOption: { shaftX: number, cost: number } | null = null;
@@ -227,7 +230,7 @@ function findRoute(state: GameState, currentFloor: number, currentX: number, tar
         let bestShaft = -1;
 
         validShaftsX.forEach(shaftX => {
-            const shaftCars = state.elevators.filter(e => e.x === shaftX);
+            const shaftCars = state.elevators.filter(e => Math.abs(e.x - shaftX) < 1);
             const shaftXCenter = shaftX + (ROOM_STATS[RoomType.ELEVATOR_SHAFT].width * CELL_WIDTH / 2);
             const walkDist = Math.abs(shaftXCenter - currentX);
 
@@ -239,23 +242,14 @@ function findRoute(state: GameState, currentFloor: number, currentX: number, tar
             ).length;
 
             // Wait Time Heuristic
-            
-            // 1. Walk Cost: Standard weight
             const walkCost = walkDist * 1.0; 
-
-            // 2. Wait Cost: Time spent standing there
-            // Base penalty for "waiting" vs "moving"
             let waitPenalty = 1500; 
 
             // If a car is literally right there and open, it's very attractive
             const isCarReady = shaftCars.some(c => c.floor === currentFloor && c.state === ElevatorState.OPEN && c.passengers.length < c.capacity);
             if (isCarReady) waitPenalty = 200;
 
-            // 3. Queue Cost
-            const queueCost = peopleInQueue * 600; // Each person ahead adds significant "perceived" wait
-
-            // 4. Service Quality (How many cars in shaft?)
-            // More cars = more reliable, lowers perceived risk
+            const queueCost = peopleInQueue * 600; 
             const reliabilityDiscount = Math.max(1, Math.sqrt(shaftCars.length));
             
             const totalElevCost = walkCost + ((waitPenalty + queueCost) / reliabilityDiscount);
@@ -361,17 +355,26 @@ export const tickGame = (state: GameState): GameState => {
 // --- ELEVATOR DISPATCHER ---
 
 function dispatchElevators(elevators: Elevator[], people: Person[]): Elevator[] {
-    // Group requests by Shaft
-    // Map<ShaftX, Array<{floor, direction, personId}>>
-    const requestsByShaft = new Map<number, Array<{floor: number, direction: 'UP' | 'DOWN', id: string}>>();
+    // Group requests by Shaft + Direction
+    // Key: ShaftX
+    // Value: Array of Requests
+    const requestsByShaft = new Map<number, Array<{floor: number, direction: 'UP' | 'DOWN', destinations: number[]}>>();
 
     people.forEach(p => {
         if (p.state === PersonState.WAITING_FOR_ELEVATOR && p.waitingAtShaftX !== undefined) {
             const list = requestsByShaft.get(p.waitingAtShaftX) || [];
             const dir = p.targetFloor > p.floor ? 'UP' : 'DOWN';
-            // Only add unique floor/direction combos to keep it efficient
-            if (!list.some(r => r.floor === p.floor && r.direction === dir)) {
-                list.push({ floor: p.floor, direction: dir, id: p.id });
+            
+            // Find existing request group for this floor/direction
+            const existingReq = list.find(r => r.floor === p.floor && r.direction === dir);
+            
+            if (existingReq) {
+                // Add unique destination
+                if (!existingReq.destinations.includes(p.targetFloor)) {
+                    existingReq.destinations.push(p.targetFloor);
+                }
+            } else {
+                list.push({ floor: p.floor, direction: dir, destinations: [p.targetFloor] });
             }
             requestsByShaft.set(p.waitingAtShaftX, list);
         }
@@ -382,27 +385,44 @@ function dispatchElevators(elevators: Elevator[], people: Person[]): Elevator[] 
         
         requests.forEach(req => {
             // Is this floor already a target for any car in this shaft?
-            const alreadyTargeted = shaftCars.some(e => e.targetFloors.includes(req.floor));
+            // CHANGE: Only count as "targeted" if the car is actually carrying people there OR is relatively close.
+            // This prevents an empty car returning to lobby from blocking a closer car from taking a lobby call.
+            const alreadyTargeted = shaftCars.some(e => 
+                e.targetFloors.includes(req.floor) && 
+                (e.passengers.length > 0 || Math.abs(e.floor - req.floor) <= 5)
+            );
             if (alreadyTargeted) return; 
 
             // Not targeted. Who should take it?
-            
             let bestCandidate: Elevator | null = null;
             let minDistance = Infinity;
+
+            const isCarEligible = (car: Elevator) => {
+                // 1. Must service the pickup floor
+                if (!car.servicedFloors[req.floor - 1]) return false;
+                
+                // 2. Must service AT LEAST ONE of the destinations waiting at that floor
+                // This prevents Local cars from picking up calls for floors they can't reach in a mixed bank
+                if (!req.destinations.some(d => car.servicedFloors[d - 1])) return false;
+                
+                return true;
+            };
 
             // PRIORITY 1: Moving Cars (The Race Condition Fix)
             // A car moving TOWARDS the request with the SAME direction gets priority.
             shaftCars.forEach(car => {
+                if (!isCarEligible(car)) return;
+
                 if (car.state === ElevatorState.MOVING || car.state === ElevatorState.OPEN) {
                     // Check strict alignment
                     if (car.direction === req.direction) {
-                        if (req.direction === 'UP' && req.floor > car.floor && car.passengers.length < car.capacity) {
+                        if (req.direction === 'UP' && req.floor >= car.floor && car.passengers.length < car.capacity) {
                             const dist = req.floor - car.floor;
                             if (dist < minDistance) {
                                 minDistance = dist;
                                 bestCandidate = car;
                             }
-                        } else if (req.direction === 'DOWN' && req.floor < car.floor && car.passengers.length < car.capacity) {
+                        } else if (req.direction === 'DOWN' && req.floor <= car.floor && car.passengers.length < car.capacity) {
                             const dist = car.floor - req.floor;
                             if (dist < minDistance) {
                                 minDistance = dist;
@@ -414,9 +434,10 @@ function dispatchElevators(elevators: Elevator[], people: Person[]): Elevator[] 
             });
 
             // PRIORITY 2: Idle Cars
-            // Only if no moving car claimed it and it has space (even if empty now, good practice)
             if (!bestCandidate) {
                 shaftCars.forEach(car => {
+                    if (!isCarEligible(car)) return;
+
                     if (car.state === ElevatorState.IDLE && car.passengers.length < car.capacity) {
                         const dist = Math.abs(car.floor - req.floor);
                         if (dist < minDistance) {
@@ -444,6 +465,7 @@ function moveElevator(ev: Elevator, allPeople: Person[]): Elevator {
   ev.passengers.forEach(pId => {
       const person = allPeople.find(p => p.id === pId);
       if (person && !ev.targetFloors.includes(person.targetFloor)) {
+          // Verify we can actually go there? (Assume board logic handled it, but safe to add)
           ev.targetFloors.push(person.targetFloor);
       }
   });
@@ -473,9 +495,11 @@ function moveElevator(ev: Elevator, allPeople: Person[]): Elevator {
               } else {
                   // Fallback: If no targets in current direction, go IDLE to pick new direction
                   ev.state = ElevatorState.IDLE;
+                  ev.idleTimer = 0; // Explicit reset
               }
           } else {
               ev.state = ElevatorState.IDLE;
+              ev.idleTimer = 0; // Explicit reset
           }
           ev.doorTimer = 0;
       }
@@ -516,8 +540,13 @@ function moveElevator(ev: Elevator, allPeople: Person[]): Elevator {
       ev.idleTimer++;
       const validReturn = (ev.returnFloor >= ev.minFloor && ev.returnFloor <= ev.maxFloor) ? ev.returnFloor : ev.minFloor;
       
-      if (ev.idleTimer > ELEVATOR_RETURN_TICKS && ev.floor !== validReturn) {
-          ev.targetFloors.push(validReturn);
+      if (ev.floor === validReturn) {
+          ev.idleTimer = 0;
+          ev.direction = 'IDLE';
+      } else if (ev.idleTimer > ELEVATOR_RETURN_TICKS) {
+          if (!ev.targetFloors.includes(validReturn)) {
+              ev.targetFloors.push(validReturn);
+          }
           ev.idleTimer = 0;
       } else {
           ev.direction = 'IDLE';
@@ -551,6 +580,7 @@ function moveElevator(ev: Elevator, allPeople: Person[]): Elevator {
           }
       } else {
           ev.state = ElevatorState.IDLE;
+          ev.idleTimer = 0; // Explicit reset
       }
 
       ev.currentY = nextY;
@@ -577,17 +607,29 @@ function updatePerson(p: Person, state: GameState): Person {
       const stressFactor = Math.min(1, p.waitingTick / MAX_PATIENCE);
       p.color = lerpColor(p.baseColor, '#FF0000', stressFactor);
 
-      // Frustration Logic: If waiting too long, try to find stairs
-      // INCREASED THRESHOLD: Was 500, now 800 to prevent early quitting
+      // Frustration Logic: If waiting too long, try to find ANY alternative
       if (p.waitingTick > 800 && p.waitingTick % 200 === 0) {
            const altRoute = findRoute(state, p.floor, p.x, p.targetFloor);
-           if (altRoute && altRoute.type === 'STAIRS') {
+           
+           if (!altRoute) {
+               // Totally stuck? Rage quit.
+               p.state = PersonState.LEAVING;
+               p.targetX = -100;
+               p.targetFloor = 1;
+               p.destinationRoomId = undefined;
+           } else if (altRoute.type === 'STAIRS') {
                 // Rage quit queue -> walk to stairs
                 p.state = PersonState.WALKING_TO_STAIRS;
                 p.usingStairId = altRoute.id;
                 p.targetX = altRoute.x + (ROOM_STATS[RoomType.STAIRS].width * CELL_WIDTH / 2);
                 p.waitingAtShaftX = undefined;
                 p.waitingTick = 0;
+           } else if (altRoute.type === 'ELEVATOR' && altRoute.shaftX !== p.waitingAtShaftX) {
+                // Try a different shaft
+                p.state = PersonState.WALKING_TO_ELEVATOR;
+                p.waitingAtShaftX = altRoute.shaftX;
+                p.targetX = altRoute.shaftX + 50 + (Math.random() * 20);
+                p.waitingTick = 0; // Reset patience
            }
       }
 
@@ -661,19 +703,48 @@ function updatePerson(p: Person, state: GameState): Person {
   }
 
   // 3. Waiting / Boarding Logic (Elevators)
-  // Check ANY elevator in the target shaft
   if (p.state === PersonState.WAITING_FOR_ELEVATOR || 
      (p.state === PersonState.WALKING_TO_ELEVATOR && Math.abs(p.x - p.targetX) < 40)) {
       
       const shaftX = p.waitingAtShaftX;
       if (shaftX !== undefined) {
-          // Find ANY eligible car in this shaft
-          const elevator = state.elevators.find(e => 
-              Math.abs(e.x - shaftX) < 1 && // Same shaft
-              e.floor === p.floor &&        // Same floor
-              e.state === ElevatorState.OPEN && // Doors open
-              e.passengers.length < e.capacity // Has space
-          );
+          const personDir = p.targetFloor > p.floor ? 'UP' : 'DOWN';
+
+          // Find ANY eligible car in this shaft that is going our way
+          const elevator = state.elevators.find(e => {
+              // 1. Basic Eligibility
+              if (Math.abs(e.x - shaftX) >= 1) return false;
+              if (e.floor !== p.floor) return false;
+              if (e.state !== ElevatorState.OPEN) return false;
+              if (e.passengers.length >= e.capacity) return false;
+              
+              // 1.5 Strict Zoning Check: MUST service current floor to pick up
+              if (!e.servicedFloors[p.floor - 1]) return false;
+              
+              // 1.6 Strict Zoning Check: MUST service target floor
+              if (!e.servicedFloors[p.targetFloor - 1]) return false; 
+
+              // 2. Directional Logic
+              // If IDLE, it's free real estate (it will adopt our direction)
+              if (e.direction === 'IDLE') return true;
+              
+              // If Moving, it must match our direction
+              if (e.direction === personDir) return true;
+
+              // 3. Turnaround Logic
+              // If it's going the opposite way, we can ONLY board if it has NO targets further in that direction.
+              // This effectively means it is turning around here.
+              if (e.direction === 'UP') {
+                   // Car is UP. I want DOWN. Board only if no targets above this floor.
+                   return !e.targetFloors.some(t => t > e.floor);
+              }
+              if (e.direction === 'DOWN') {
+                   // Car is DOWN. I want UP. Board only if no targets below this floor.
+                   return !e.targetFloors.some(t => t < e.floor);
+              }
+              
+              return false;
+          });
 
           if (elevator) {
               p.state = PersonState.RIDING_ELEVATOR;

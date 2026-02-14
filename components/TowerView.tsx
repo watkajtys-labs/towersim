@@ -1,3 +1,4 @@
+
 import React, { useRef, useMemo, memo } from 'react';
 import { GameState, RoomType, ElevatorState, PersonState, Room, Elevator } from '../types';
 import { CELL_WIDTH, FLOOR_HEIGHT_PX, TOWER_WIDTH_PX, ROOM_STATS, MAX_FLOORS } from '../constants';
@@ -22,7 +23,6 @@ const SKY_STOPS = [
 ];
 
 // 1. SKY LAYER
-// Updated to re-render on every tick for smooth transitions
 const SkyLayer = memo(({ hour, time }: { hour: number, time: number }) => {
     const currentHourFloat = hour + (time % 100) / 100;
 
@@ -81,7 +81,6 @@ const SkyLayer = memo(({ hour, time }: { hour: number, time: number }) => {
 }); 
 
 // 2. ROOM ITEM
-// Individual Room rendering logic
 const RoomItem = memo(({ room, isOccupied }: { room: Room, isOccupied: boolean }) => {
     const bottomPos = (room.floor - 1) * FLOOR_HEIGHT_PX;
     const isStairs = room.type === RoomType.STAIRS;
@@ -438,7 +437,6 @@ const EntityLayer = ({
     rooms: Room[] 
 }) => {
     
-    // RENDER PASSES
     const elevatorElements = elevators.map(ev => {
              const bottomPos = (ev.minFloor - 1) * FLOOR_HEIGHT_PX;
              const isFull = ev.passengers.length >= ev.capacity;
@@ -586,13 +584,20 @@ interface TowerViewProps {
   hoverY: number;
   setHover: (x: number, y: number) => void;
   officeTexture: string | null;
+  onElevatorClick: (id: string) => void;
 }
 
-const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, hoverY, setHover, officeTexture }) => {
+const TowerView: React.FC<TowerViewProps> = ({ 
+    gameState, 
+    onPlaceRoom, 
+    hoverX, 
+    hoverY, 
+    setHover, 
+    officeTexture,
+    onElevatorClick 
+}) => {
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Performance: Create a set of occupied room IDs for O(1) lookup during render
-  // This must be memoized based on the people state, but we pass this specific Set to the StructureLayer
   const occupiedRoomIds = useMemo(() => {
     const ids = new Set<string>();
     gameState.people.forEach(p => {
@@ -603,7 +608,6 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
     return ids;
   }, [gameState.people]);
 
-  // Convert pixel coordinate to grid coordinate
   const handleMouseMove = (e: React.MouseEvent) => {
     if (!containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
@@ -615,15 +619,30 @@ const TowerView: React.FC<TowerViewProps> = ({ gameState, onPlaceRoom, hoverX, h
     const floorIndex = Math.floor((totalHeight - y) / FLOOR_HEIGHT_PX);
     const floor = floorIndex + 1;
 
-    // Only update if changed to avoid unnecessary re-renders in parent
     if (gridX !== hoverX || floor !== hoverY) {
         setHover(gridX, floor);
     }
   };
 
   const handleClick = () => {
-    if (hoverX >= 0 && hoverY > 0) {
-      onPlaceRoom(hoverX, hoverY);
+    // 1. Build / Demolish Mode
+    if (gameState.selectedTool) {
+        if (hoverX >= 0 && hoverY > 0) {
+            onPlaceRoom(hoverX, hoverY);
+        }
+        return;
+    }
+
+    // 2. Inspection Mode (Clicking elevators)
+    // Hit test elevators at current hover position
+    const elevatorHit = gameState.elevators.find(e => {
+        // Simple hit test: within the shaft width and floor range
+        const elevatorGridX = Math.floor(e.x / CELL_WIDTH);
+        return hoverX === elevatorGridX && hoverY >= e.minFloor && hoverY <= e.maxFloor;
+    });
+
+    if (elevatorHit) {
+        onElevatorClick(elevatorHit.id);
     }
   };
 

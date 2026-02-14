@@ -1,3 +1,4 @@
+
 import { RoomType } from './types';
 
 export const CELL_WIDTH = 40;
@@ -32,5 +33,5 @@ export const ELEVATOR_SPEED = 10.0; // Snappy movement
 export const PERSON_SPEED = 6.0; // Fast walking
 export const DOOR_TIME = 20; // Short wait
 export const WORK_TIME = 500; // Ticks to stay in office
-export const ELEVATOR_RETURN_TICKS = 100; // ~3 seconds before returning to lobby
+export const ELEVATOR_RETURN_TICKS = 10; // ~0.3 seconds before returning to lobby (Very fast)
 export const STAIR_TIME = 60; // Ticks to climb one floor
