@@ -88,18 +88,26 @@ export const isValidPlacement = (
     return { valid: false, reason: "Invalid floor" };
   }
 
-  // 2. Collision Check (Same Floor)
+  // 2. Collision Check
+  // Elevators can overlap rooms. Rooms can overlap elevators.
+  // We only care about:
+  // a) Two Elevators overlapping (unless extending)
+  // b) Two Rooms overlapping
+
   const elevCollision = state.elevators.find(e => 
     floor >= e.minFloor && floor <= e.maxFloor &&
     !(x + width <= (e.x / CELL_WIDTH) || x >= (e.x / CELL_WIDTH) + ROOM_STATS[RoomType.ELEVATOR_SHAFT].width)
   );
 
   if (elevCollision) {
-    if (type === RoomType.ELEVATOR_SHAFT && Math.abs((elevCollision.x / CELL_WIDTH) - x) < 0.1) {
-       // Allowed extension
-    } else {
-       return { valid: false, reason: "Obstructed by elevator" };
-    }
+    if (type === RoomType.ELEVATOR_SHAFT) {
+        if (Math.abs((elevCollision.x / CELL_WIDTH) - x) < 0.1) {
+            // Allowed extension
+        } else {
+            return { valid: false, reason: "Elevator overlap" };
+        }
+    } 
+    // If placing a Room, we ignore elevator collision (allow building behind)
   }
 
   const roomCollision = state.rooms.find(r => 
@@ -108,17 +116,11 @@ export const isValidPlacement = (
   );
   
   if (roomCollision) {
-      if (type === RoomType.STAIRS) {
-          if (roomCollision.type === RoomType.ELEVATOR_SHAFT) return { valid: false, reason: "Cannot build stairs on elevator" };
-          if (roomCollision.type === RoomType.STAIRS) return { valid: false, reason: "Stairs already exist" };
-      } else if (type === RoomType.ELEVATOR_SHAFT) {
-          // Allowed
+      if (type === RoomType.ELEVATOR_SHAFT) {
+          // Allowed to build elevator over room
       } else {
-          if (roomCollision.type === RoomType.STAIRS) {
-             // Allowed
-          } else {
-             return { valid: false, reason: "Obstructed by room" };
-          }
+          // Room over Room is not allowed
+          return { valid: false, reason: "Obstructed by room" };
       }
   }
 
@@ -130,12 +132,23 @@ export const isValidPlacement = (
           return { valid: true };
       } else {
           for (let checkX = x; checkX < x + width; checkX++) {
-              const hasSupport = state.rooms.some(r => 
+              const hasRoomSupport = state.rooms.some(r => 
                   r.floor === floorBelow && 
                   checkX >= r.x && checkX < r.x + r.width
               );
+
+              const hasElevatorSupport = state.elevators.some(e => {
+                  const eGridX = Math.round(e.x / CELL_WIDTH);
+                  const eWidth = ROOM_STATS[RoomType.ELEVATOR_SHAFT].width;
+                  return (
+                      floorBelow >= e.minFloor && 
+                      floorBelow <= e.maxFloor &&
+                      checkX >= eGridX && 
+                      checkX < eGridX + eWidth
+                  );
+              });
               
-              if (!hasSupport) {
+              if (!hasRoomSupport && !hasElevatorSupport) {
                   return { valid: false, reason: "Must be built on a base" };
               }
           }

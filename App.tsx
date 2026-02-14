@@ -97,13 +97,8 @@ const App: React.FC = () => {
           x >= (e.x / CELL_WIDTH) && x < (e.x / CELL_WIDTH) + ROOM_STATS[RoomType.ELEVATOR_SHAFT].width
         );
 
-        if (roomToRemove) {
-             setGameState(prev => ({
-                 ...prev,
-                 rooms: prev.rooms.filter(r => r.id !== roomToRemove.id),
-                 money: prev.money + Math.floor(ROOM_STATS[roomToRemove.type].cost * 0.5) // Refund 50%
-             }));
-        } else if (elevatorToRemove) {
+        // Priority: Elevator (Top Layer) > Room (Bottom Layer)
+        if (elevatorToRemove) {
              setGameState(prev => ({
                  ...prev,
                  elevators: prev.elevators.filter(e => e.id !== elevatorToRemove.id),
@@ -111,6 +106,12 @@ const App: React.FC = () => {
              }));
              // Deselect if we deleted the inspected elevator
              if (selectedElevatorId === elevatorToRemove.id) setSelectedElevatorId(null);
+        } else if (roomToRemove) {
+             setGameState(prev => ({
+                 ...prev,
+                 rooms: prev.rooms.filter(r => r.id !== roomToRemove.id),
+                 money: prev.money + Math.floor(ROOM_STATS[roomToRemove.type].cost * 0.5) // Refund 50%
+             }));
         }
         return;
     }
