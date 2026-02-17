@@ -1,5 +1,5 @@
 
-import { GameState, Person, PersonState, RoomType } from '../types';
+import { GameState, PersonState, RoomType } from '../types';
 import { ROOM_STATS, CELL_WIDTH } from '../constants';
 import { dispatchElevators, moveElevator } from './elevatorLogic';
 import { updatePerson, handleSpawning } from './personLogic';
@@ -10,34 +10,42 @@ export { isValidPlacement };
 
 // --- MAIN LOOP ---
 
-export const tickGame = (state: GameState): GameState => {
-  const newState = { ...state };
-  newState.time++;
+export const tickGame = (state: GameState): void => {
+  // Direct mutation of time
+  state.time++;
 
-  if (newState.time % 100 === 0) {
-    newState.hour += 1;
-    if (newState.hour >= 24) {
-      newState.hour = 0;
-      newState.day += 1;
+  if (state.time % 100 === 0) {
+    state.hour += 1;
+    if (state.hour >= 24) {
+      state.hour = 0;
+      state.day += 1;
       
       let dailyIncome = 0;
-      newState.rooms.forEach(room => dailyIncome += ROOM_STATS[room.type].income);
-      newState.elevators.forEach(ev => dailyIncome -= (Math.abs(ev.maxFloor - ev.minFloor) + 1) * 10);
-      newState.money += dailyIncome;
+      state.rooms.forEach(room => dailyIncome += ROOM_STATS[room.type].income);
+      state.elevators.forEach(ev => dailyIncome -= (Math.abs(ev.maxFloor - ev.minFloor) + 1) * 10);
+      state.money += dailyIncome;
     }
   }
 
-  // Queue Visualization Update
-  const queues: Record<string, Person[]> = {};
-  newState.people.forEach(p => {
-    if (p.state === PersonState.WAITING_FOR_ELEVATOR && p.waitingAtShaftX !== undefined) {
-        const key = `${p.waitingAtShaftX}_${p.floor}`;
-        if (!queues[key]) queues[key] = [];
-        queues[key].push(p);
-    }
-  });
+  // Queue Visualization Update (Direct Mutation)
+  const queues: Record<string, PersonState[]> = {}; // We actually need the full person objects here
+  // But to avoid Type issues or mapping costs, let's iterate directly.
+  
+  const waitingPeople = state.people.filter(p => p.state === PersonState.WAITING_FOR_ELEVATOR && p.waitingAtShaftX !== undefined);
+  
+  // Group by shaft_floor
+  const queueMap = new Map<string, typeof waitingPeople>();
+  for (const p of waitingPeople) {
+      const key = `${p.waitingAtShaftX}_${p.floor}`;
+      let list = queueMap.get(key);
+      if (!list) {
+          list = [];
+          queueMap.set(key, list);
+      }
+      list.push(p);
+  }
 
-  Object.entries(queues).forEach(([key, queue]) => {
+  queueMap.forEach((queue, key) => {
       const [shaftXStr] = key.split('_');
       const shaftX = parseFloat(shaftXStr);
       queue.sort((a, b) => b.waitingTick - a.waitingTick);
@@ -45,35 +53,30 @@ export const tickGame = (state: GameState): GameState => {
       const shaftWidth = ROOM_STATS[RoomType.ELEVATOR_SHAFT].width * CELL_WIDTH;
       const startX = shaftX + shaftWidth + 5;
       
-      queue.forEach((p, index) => {
-          const newTarget = startX + (index * 12);
+      for (let i = 0; i < queue.length; i++) {
+          const p = queue[i];
+          const newTarget = startX + (i * 12);
           if (Math.abs(p.targetX - newTarget) > 1) {
             p.targetX = newTarget;
           }
-      });
+      }
   });
 
-  // ELEVATOR LOGIC: PHASE 1 - DISPATCH
-  // Deep copy elevators to mutate safe in dispatch
-  let updatedElevators = newState.elevators.map(e => ({
-      ...e, 
-      targetFloors: [...e.targetFloors], 
-      passengers: [...e.passengers]
-  }));
+  // ELEVATOR LOGIC (Direct Mutation)
+  dispatchElevators(state.elevators, state.people, state.hour);
+
+  for (const ev of state.elevators) {
+      moveElevator(ev, state.people, state.hour);
+  }
   
-  updatedElevators = dispatchElevators(updatedElevators, newState.people, newState.hour);
+  // PERSON LOGIC (Direct Mutation)
+  // We filter out leaving people who have left the screen
+  // Using a backwards loop or filter is necessary when removing items
+  // Filter creates a new array reference which is good for React detection on the people array
+  state.people = state.people.filter(p => {
+      updatePerson(p, state);
+      return p.state !== PersonState.LEAVING || p.x > -100;
+  });
 
-  // ELEVATOR LOGIC: PHASE 2 - MOVEMENT
-  newState.elevators = updatedElevators.map(ev => 
-      moveElevator(ev, newState.people, newState.hour)
-  );
-  
-  // PERSON LOGIC
-  newState.people = newState.people.map(p => 
-      updatePerson(p, newState)
-  ).filter(p => p.state !== PersonState.LEAVING || p.x > -100);
-
-  handleSpawning(newState);
-
-  return newState;
+  handleSpawning(state);
 };

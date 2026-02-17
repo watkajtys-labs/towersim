@@ -1,174 +1,137 @@
 
-import { Elevator, Person, PersonState, ElevatorState, ElevatorMode, RoomType } from '../types';
+import { Elevator, Person, PersonState, ElevatorState, ElevatorMode } from '../types';
 import { MAX_FLOORS, DOOR_TIME, ELEVATOR_SPEED, FLOOR_HEIGHT_PX, ELEVATOR_RETURN_TICKS } from '../constants';
 
-export function dispatchElevators(elevators: Elevator[], people: Person[], hour: number): Elevator[] {
+export function dispatchElevators(elevators: Elevator[], people: Person[], hour: number): void {
     // Group requests by Shaft + Direction
-    // Key: ShaftX
-    // Value: Array of Requests
     const requestsByShaft = new Map<number, Array<{floor: number, direction: 'UP' | 'DOWN', destinations: number[]}>>();
 
-    people.forEach(p => {
+    // 1. Analyze People Waiting
+    for (const p of people) {
         if (p.state === PersonState.WAITING_FOR_ELEVATOR && p.waitingAtShaftX !== undefined) {
-            const list = requestsByShaft.get(p.waitingAtShaftX) || [];
+            let list = requestsByShaft.get(p.waitingAtShaftX);
+            if (!list) {
+                list = [];
+                requestsByShaft.set(p.waitingAtShaftX, list);
+            }
+
             const dir = p.targetFloor > p.floor ? 'UP' : 'DOWN';
             
-            // Find existing request group for this floor/direction
             const existingReq = list.find(r => r.floor === p.floor && r.direction === dir);
             
             if (existingReq) {
-                // Add unique destination
                 if (!existingReq.destinations.includes(p.targetFloor)) {
                     existingReq.destinations.push(p.targetFloor);
                 }
             } else {
                 list.push({ floor: p.floor, direction: dir, destinations: [p.targetFloor] });
             }
-            requestsByShaft.set(p.waitingAtShaftX, list);
         }
-    });
+    }
 
+    // 2. Assign Tasks
     requestsByShaft.forEach((requests, shaftX) => {
+        // We filter to find cars in this shaft, but we are modifying the original objects
+        // because 'elevators' is an array of references.
         const shaftCars = elevators.filter(e => Math.abs(e.x - shaftX) < 1);
         
-        requests.forEach(req => {
-            // Check if any car is already handling this floor.
-            // A car is handling it if:
-            // 1. It has the floor in targetFloors AND is NOT full
-            // 2. OR it is currently AT the floor and OPEN/OPENING AND is NOT full
+        for (const req of requests) {
+            // Check if handled
             const alreadyTargeted = shaftCars.some(e => {
                 const isFull = e.passengers.length >= e.capacity;
-                if (isFull) return false; // A full car cannot claim to be "handling" new pickups
+                if (isFull) return false;
 
                 const isVisiting = e.targetFloors.includes(req.floor);
                 const isHereAndOpen = e.floor === req.floor && (e.state === ElevatorState.OPEN || e.state === ElevatorState.OPENING);
                 return (isVisiting || isHereAndOpen);
             });
             
-            if (alreadyTargeted) return; 
+            if (alreadyTargeted) continue; 
 
-            // Not targeted. Who should take it?
+            // Not targeted. Find best candidate.
             let bestCandidate: Elevator | null = null;
             let minCost = Infinity;
 
-            const isCarEligible = (car: Elevator) => {
-                // 1. Must service the pickup floor
-                if (!car.servicedFloors[req.floor - 1]) return false;
-                
-                // 2. Must service AT LEAST ONE of the destinations waiting at that floor
-                if (!req.destinations.some(d => car.servicedFloors[d - 1])) return false;
-                
-                // 3. Capacity Check: If full, cannot accept NEW pickup tasks
-                if (car.passengers.length >= car.capacity) return false;
-                
-                return true;
-            };
-
-            shaftCars.forEach(car => {
-                if (!isCarEligible(car)) return;
+            for (const car of shaftCars) {
+                // Eligibility Checks
+                if (!car.servicedFloors[req.floor - 1]) continue;
+                if (!req.destinations.some(d => car.servicedFloors[d - 1])) continue;
+                if (car.passengers.length >= car.capacity) continue;
                 
                 let cost = Infinity;
                 const mode = car.schedule ? car.schedule[hour] : ElevatorMode.NORMAL;
 
                 // --- SCORING ALGORITHM ---
-                
-                // Base Cost: Distance
                 const dist = Math.abs(car.floor - req.floor);
                 
-                // 1. Status Based Costs
                 if (car.state === ElevatorState.IDLE) {
-                    cost = dist; // Cheapest
-                    if (car.passengers.length > 0) cost += 5; // Slight penalty if waiting for door close
+                    cost = dist;
+                    if (car.passengers.length > 0) cost += 5;
                 } else if (car.state === ElevatorState.MOVING || car.state === ElevatorState.OPEN) {
-                     // If moving towards...
                      if (car.direction === req.direction) {
-                         // Correct direction
                          if (req.direction === 'UP' && req.floor >= car.floor) {
-                             cost = (req.floor - car.floor); // Very cheap, it's on the way
+                             cost = (req.floor - car.floor);
                          } else if (req.direction === 'DOWN' && req.floor <= car.floor) {
                              cost = (car.floor - req.floor);
                          } else {
-                             // Passed it? Expensive loop around.
                              cost = dist + 50;
                          }
                      } else {
-                         // Opposite direction? Very expensive.
                          cost = dist + 100;
                      }
                 }
 
-                // 2. Capacity Penalty
                 if (car.passengers.length >= car.capacity) {
-                    cost += 2000; // Just in case eligible check passed somehow
+                    cost += 2000;
                 } else {
-                    cost += (car.passengers.length * 5); // Preference for empty cars to load balance
+                    cost += (car.passengers.length * 5);
                 }
 
-                // 3. MODE SPECIFIC MODIFIERS (THE SIMTOWER LOGIC)
+                // Modes
                 if (mode === ElevatorMode.UP_PEAK) {
-                    if (req.direction === 'DOWN') {
-                        // UP_PEAK aggressively ignores down calls
-                        // We return here to ensure no assignment happens.
-                        return; 
-                    } 
+                    if (req.direction === 'DOWN') continue; 
                     if (req.direction === 'UP') {
-                        if (req.floor === 1) {
-                             // PRIMARY OBJECTIVE: Clear the Lobby
-                             cost -= 2000;
-                        } else {
-                             // Inter-floor up travel? Allowed but deprioritized
-                             cost += 500;
-                        }
+                        if (req.floor === 1) cost -= 2000;
+                        else cost += 500;
                     }
                 } else if (mode === ElevatorMode.DOWN_PEAK) {
-                    if (req.direction === 'UP') {
-                        // DOWN_PEAK aggressively ignores up calls
-                        return;
-                    } 
-                    if (req.direction === 'DOWN') {
-                        // PRIMARY OBJECTIVE: Clear upper floors
-                        cost -= 2000;
-                    }
+                    if (req.direction === 'UP') continue;
+                    if (req.direction === 'DOWN') cost -= 2000;
                 }
 
                 if (cost < minCost) {
                     minCost = cost;
                     bestCandidate = car;
                 }
-            });
-
-            // Assign
-            if (bestCandidate) {
-                (bestCandidate as Elevator).targetFloors.push(req.floor);
             }
-        });
-    });
 
-    return elevators;
+            // Assign (Mutation)
+            if (bestCandidate) {
+                bestCandidate.targetFloors.push(req.floor);
+            }
+        }
+    });
 }
 
-export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): Elevator {
-  // 1. Full Car Bypass Logic (SimTower Express Mode)
-  // If capacity reached, purge all targets that aren't drop-offs.
+export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): void {
+  // 1. Full Car Bypass Logic
   if (ev.passengers.length >= ev.capacity) {
-      const dropOffs = new Set(ev.passengers.map(pid => {
+      const dropOffs = new Set<number>();
+      for (const pid of ev.passengers) {
           const p = allPeople.find(person => person.id === pid);
-          return p ? p.targetFloor : -1;
-      }));
-      
-      // Filter the target list to ONLY include floors people inside want to go to.
-      // This effectively "cancels" any pickup calls this elevator had accepted.
-      // The Dispatcher will see these unserved calls next tick and re-assign them to a non-full elevator.
+          if (p) dropOffs.add(p.targetFloor);
+      }
+      // Mutation: Replace array
       ev.targetFloors = ev.targetFloors.filter(f => dropOffs.has(f));
   }
 
-  // 2. Internal Passengers - Add their destinations (Redundancy check)
-  ev.passengers.forEach(pId => {
+  // 2. Internal Passengers Redundancy
+  for (const pId of ev.passengers) {
       const person = allPeople.find(p => p.id === pId);
       if (person && !ev.targetFloors.includes(person.targetFloor)) {
           ev.targetFloors.push(person.targetFloor);
       }
-  });
+  }
 
   const currentFloorExact = (ev.currentY / FLOOR_HEIGHT_PX) + 1;
   const currentFloorInt = Math.round(currentFloorExact);
@@ -182,8 +145,6 @@ export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): E
       const isFull = ev.passengers.length >= ev.capacity;
       
       let baseTime = DOOR_TIME;
-      
-      // Express departure if full
       if (isFull) baseTime = 5; 
       else if (hasPassengers) baseTime = DOOR_TIME / 2;
 
@@ -199,38 +160,34 @@ export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): E
               } else if (ev.direction === 'DOWN' && below) {
                   ev.state = ElevatorState.MOVING;
               } else {
-                  // Fallback: If no targets in current direction, go IDLE to pick new direction
                   ev.state = ElevatorState.IDLE;
-                  ev.idleTimer = 0; // Explicit reset
+                  ev.idleTimer = 0;
               }
           } else {
               ev.state = ElevatorState.IDLE;
-              ev.idleTimer = 0; // Explicit reset
+              ev.idleTimer = 0;
           }
           ev.doorTimer = 0;
       }
-      return ev;
+      return;
   }
 
   // STATE: IDLE
   if (ev.state === ElevatorState.IDLE) {
-      // 0. Passive Pickup Logic: If people are waiting here, open doors automatically
-      // This fixes the issue where a second car sitting at a floor wouldn't open
       const peopleWaitingHere = allPeople.some(p => 
           p.state === PersonState.WAITING_FOR_ELEVATOR &&
           p.floor === currentFloorInt &&
-          Math.abs(p.waitingAtShaftX - ev.x) < 1 && // Same shaft
+          Math.abs(p.waitingAtShaftX - ev.x) < 1 &&
           ev.passengers.length < ev.capacity
       );
       
       if (peopleWaitingHere) {
           ev.state = ElevatorState.OPEN;
           ev.doorTimer = 0;
-          return ev;
+          return;
       }
 
       if (ev.targetFloors.length > 0) {
-          // Smart Direction Logic: Prefer continuing in current direction
           let nextFloor = -1;
           
           if (ev.direction === 'UP') {
@@ -242,7 +199,6 @@ export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): E
           }
 
           if (nextFloor === -1) {
-              // No targets in current direction, find nearest global
                nextFloor = ev.targetFloors.sort((a,b) => Math.abs(a - currentFloorInt) - Math.abs(b - currentFloorInt))[0];
           }
           
@@ -254,7 +210,7 @@ export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): E
                ev.state = ElevatorState.MOVING;
           }
           ev.idleTimer = 0;
-          return ev;
+          return;
       }
 
       // Return Home Logic
@@ -264,10 +220,8 @@ export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): E
       let effectiveReturnFloor = ev.returnFloor;
 
       if (mode === ElevatorMode.UP_PEAK) {
-          // Return to lowest serviced floor (usually Lobby)
           effectiveReturnFloor = ev.servicedFloors.findIndex(s => s) + 1;
       } else if (mode === ElevatorMode.DOWN_PEAK) {
-          // Return to highest serviced floor (SimTower behavior: Wait at top)
           for (let i = MAX_FLOORS - 1; i >= 0; i--) {
               if (ev.servicedFloors[i]) {
                   effectiveReturnFloor = i + 1;
@@ -276,7 +230,6 @@ export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): E
           }
       }
 
-      // Clamp to valid range
       const validReturn = Math.max(ev.minFloor, Math.min(ev.maxFloor, effectiveReturnFloor));
       
       if (ev.floor === validReturn) {
@@ -290,7 +243,7 @@ export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): E
       } else {
           ev.direction = 'IDLE';
       }
-      return ev;
+      return;
   }
 
   // STATE: MOVING
@@ -319,7 +272,7 @@ export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): E
           }
       } else {
           ev.state = ElevatorState.IDLE;
-          ev.idleTimer = 0; // Explicit reset
+          ev.idleTimer = 0;
       }
 
       ev.currentY = nextY;
@@ -332,6 +285,4 @@ export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): E
           }
       }
   }
-
-  return ev;
 }

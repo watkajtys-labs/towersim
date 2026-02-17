@@ -46,29 +46,64 @@ const INITIAL_STATE: GameState = {
 };
 
 const App: React.FC = () => {
-  const [gameState, setGameState] = useState<GameState>(INITIAL_STATE);
+  // The authoritative game state, mutable and persistent across renders.
+  const gameStateRef = useRef<GameState>(INITIAL_STATE);
+  
+  // A shallow copy state used ONLY to trigger React re-renders.
+  const [renderState, setRenderState] = useState<GameState>(INITIAL_STATE);
+  
   const [hoverGrid, setHoverGrid] = useState<{x: number, y: number}>({x: -1, y: -1});
   const [selectedElevatorId, setSelectedElevatorId] = useState<string | null>(null);
   
-  const gameLoopRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const requestRef = useRef<number>(0);
+  const lastTimeRef = useRef<number>(0);
+  const accumulatorRef = useRef<number>(0);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // Game Loop
-  useEffect(() => {
-    gameLoopRef.current = setInterval(() => {
-      setGameState(prevState => tickGame(prevState));
-    }, GAME_TICK_MS);
+  // Game Loop with Fixed Timestep
+  const animate = useCallback((time: number) => {
+    if (lastTimeRef.current === 0) {
+      lastTimeRef.current = time;
+    }
+    
+    const deltaTime = time - lastTimeRef.current;
+    lastTimeRef.current = time;
+    
+    accumulatorRef.current += deltaTime;
 
-    return () => {
-      if (gameLoopRef.current) clearInterval(gameLoopRef.current);
-    };
+    // Safety cap: prevents "spiral of death" if the tab is backgrounded 
+    // or if simulation takes longer than the tick interval.
+    // We never simulate more than 250ms (~8 ticks) per frame.
+    if (accumulatorRef.current > 250) {
+        accumulatorRef.current = 250;
+    }
+
+    let hasTicked = false;
+    while (accumulatorRef.current >= GAME_TICK_MS) {
+      tickGame(gameStateRef.current);
+      accumulatorRef.current -= GAME_TICK_MS;
+      hasTicked = true;
+    }
+    
+    // Only trigger React render if the game state actually advanced
+    if (hasTicked) {
+        setRenderState({ ...gameStateRef.current });
+    }
+    
+    requestRef.current = requestAnimationFrame(animate);
   }, []);
+
+  useEffect(() => {
+    requestRef.current = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(requestRef.current);
+  }, [animate]);
 
   // Global Key Handler for Escape
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setGameState(prev => ({ ...prev, selectedTool: null }));
+        gameStateRef.current.selectedTool = null;
+        setRenderState({ ...gameStateRef.current });
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -78,14 +113,14 @@ const App: React.FC = () => {
   // Initial Scroll to Lobby (Bottom)
   useEffect(() => {
     if (scrollContainerRef.current) {
-        // Scroll to bottom to show Lobby (Ground Floor)
         scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
     }
   }, []);
 
   // Build Action
   const handlePlaceRoom = (x: number, floor: number) => {
-    const { selectedTool, money, rooms, elevators } = gameState;
+    const currentState = gameStateRef.current;
+    const { selectedTool, money, rooms, elevators } = currentState;
     if (!selectedTool) return;
 
     // --- DEMOLISH LOGIC ---
@@ -99,22 +134,15 @@ const App: React.FC = () => {
           x >= (e.x / CELL_WIDTH) && x < (e.x / CELL_WIDTH) + ROOM_STATS[RoomType.ELEVATOR_SHAFT].width
         );
 
-        // Priority: Elevator (Top Layer) > Room (Bottom Layer)
         if (elevatorToRemove) {
-             setGameState(prev => ({
-                 ...prev,
-                 elevators: prev.elevators.filter(e => e.id !== elevatorToRemove.id),
-                 money: prev.money + 500 // Flat refund
-             }));
-             // Deselect if we deleted the inspected elevator
+             currentState.elevators = currentState.elevators.filter(e => e.id !== elevatorToRemove.id);
+             currentState.money += 500;
              if (selectedElevatorId === elevatorToRemove.id) setSelectedElevatorId(null);
         } else if (roomToRemove) {
-             setGameState(prev => ({
-                 ...prev,
-                 rooms: prev.rooms.filter(r => r.id !== roomToRemove.id),
-                 money: prev.money + Math.floor(ROOM_STATS[roomToRemove.type].cost * 0.5) // Refund 50%
-             }));
+             currentState.rooms = currentState.rooms.filter(r => r.id !== roomToRemove.id);
+             currentState.money += Math.floor(ROOM_STATS[roomToRemove.type].cost * 0.5);
         }
+        setRenderState({ ...currentState });
         return;
     }
 
@@ -123,7 +151,7 @@ const App: React.FC = () => {
     const stats = ROOM_STATS[toolType];
     if (money < stats.cost) return;
 
-    const validation = isValidPlacement(gameState, x, floor, selectedTool);
+    const validation = isValidPlacement(currentState, x, floor, selectedTool);
     if (!validation.valid) {
       console.log("Placement blocked:", validation.reason);
       return;
@@ -132,9 +160,7 @@ const App: React.FC = () => {
     const proposedX = x;
     const proposedWidth = stats.width;
     
-    let newMoney = money - stats.cost;
-    let newRooms = [...rooms];
-    let newElevators = [...elevators];
+    currentState.money -= stats.cost;
 
     if (toolType === RoomType.ELEVATOR_SHAFT) {
         const existingShafts = elevators.filter(e => Math.abs(e.x - (proposedX * CELL_WIDTH)) < 5);
@@ -159,20 +185,20 @@ const App: React.FC = () => {
                     direction: 'IDLE',
                     doorTimer: 0,
                     idleTimer: 0,
-                    servicedFloors: Array(MAX_FLOORS).fill(true), // Initialize Zoning
-                    schedule: Array(24).fill(ElevatorMode.NORMAL) // Initialize Schedule
+                    servicedFloors: [...template.servicedFloors],
+                    schedule: [...(template.schedule || Array(24).fill(ElevatorMode.NORMAL))]
                 };
-                newElevators.push(newElevator);
+                currentState.elevators.push(newElevator);
             } else {
                 // EXTEND SHAFT
                 const newMax = Math.max(template.maxFloor, floor);
                 const newMin = Math.min(template.minFloor, floor);
                 
-                newElevators = newElevators.map(e => {
+                currentState.elevators.forEach(e => {
                     if (Math.abs(e.x - template.x) < 1) {
-                        return { ...e, maxFloor: newMax, minFloor: newMin };
+                        e.maxFloor = newMax;
+                        e.minFloor = newMin;
                     }
-                    return e;
                 });
             }
         } else {
@@ -192,10 +218,10 @@ const App: React.FC = () => {
                 maxFloor: floor,
                 returnFloor: 1, 
                 idleTimer: 0,
-                servicedFloors: Array(MAX_FLOORS).fill(true), // Initialize Zoning
-                schedule: Array(24).fill(ElevatorMode.NORMAL) // Initialize Schedule
+                servicedFloors: Array(MAX_FLOORS).fill(true), 
+                schedule: Array(24).fill(ElevatorMode.NORMAL) 
             };
-            newElevators.push(newElevator);
+            currentState.elevators.push(newElevator);
         }
     } else {
         const newRoom: Room = {
@@ -206,19 +232,13 @@ const App: React.FC = () => {
             width: proposedWidth,
             occupants: []
         };
-        newRooms.push(newRoom);
+        currentState.rooms.push(newRoom);
     }
     
-    const maxRoomFloor = Math.max(...newRooms.map(r => r.floor), ...newElevators.map(e => e.maxFloor));
+    const maxRoomFloor = Math.max(...currentState.rooms.map(r => r.floor), ...currentState.elevators.map(e => e.maxFloor));
+    currentState.floorsCount = maxRoomFloor;
 
-    setGameState(prev => ({
-        ...prev,
-        money: newMoney,
-        rooms: newRooms,
-        elevators: newElevators,
-        floorsCount: maxRoomFloor,
-        selectedTool: prev.selectedTool
-    }));
+    setRenderState({ ...currentState });
   };
 
   const setHover = useCallback((x: number, y: number) => {
@@ -226,8 +246,9 @@ const App: React.FC = () => {
   }, []);
 
   const handleSelectTool = (tool: ToolType | null) => {
-      setGameState(prev => ({...prev, selectedTool: tool}));
-      if (tool !== null) setSelectedElevatorId(null); // Close inspector when picking tool
+      gameStateRef.current.selectedTool = tool;
+      setRenderState({ ...gameStateRef.current });
+      if (tool !== null) setSelectedElevatorId(null);
   };
 
   const handleElevatorClick = (id: string) => {
@@ -235,10 +256,11 @@ const App: React.FC = () => {
   };
 
   const handleUpdateElevator = (id: string, updates: Partial<Elevator>) => {
-      setGameState(prev => ({
-          ...prev,
-          elevators: prev.elevators.map(e => e.id === id ? { ...e, ...updates } : e)
-      }));
+      const el = gameStateRef.current.elevators.find(e => e.id === id);
+      if (el) {
+          Object.assign(el, updates);
+          setRenderState({ ...gameStateRef.current });
+      }
   };
 
   return (
@@ -251,7 +273,7 @@ const App: React.FC = () => {
       >
           <div className="min-w-[1200px] min-h-[2000px] flex justify-center pt-20">
              <TowerView 
-               gameState={gameState} 
+               gameState={renderState} 
                onPlaceRoom={handlePlaceRoom}
                hoverX={hoverGrid.x}
                hoverY={hoverGrid.y}
@@ -264,16 +286,16 @@ const App: React.FC = () => {
       </div>
 
       <Controls 
-        gameState={gameState} 
+        gameState={renderState} 
         onSelectTool={handleSelectTool} 
       />
 
       {selectedElevatorId && (
           <ElevatorInspector 
              selectedId={selectedElevatorId}
-             elevators={gameState.elevators}
-             people={gameState.people}
-             currentHour={gameState.hour}
+             elevators={renderState.elevators}
+             people={renderState.people}
+             currentHour={renderState.hour}
              onClose={() => setSelectedElevatorId(null)}
              onUpdate={handleUpdateElevator}
           />

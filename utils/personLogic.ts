@@ -4,7 +4,7 @@ import { CELL_WIDTH, ROOM_STATS, PERSON_SPEED, STAIR_TIME, WORK_TIME } from '../
 import { lerpColor, isAtTarget } from './helpers';
 import { findRoute, canConnectDirectly } from './pathfinding';
 
-export function updatePerson(p: Person, state: GameState): Person {
+export function updatePerson(p: Person, state: GameState): void {
   // 0. Update Patience & Re-route
   if (p.state === PersonState.WAITING_FOR_ELEVATOR) {
       p.waitingTick++;
@@ -12,29 +12,25 @@ export function updatePerson(p: Person, state: GameState): Person {
       const stressFactor = Math.min(1, p.waitingTick / MAX_PATIENCE);
       p.color = lerpColor(p.baseColor, '#FF0000', stressFactor);
 
-      // Frustration Logic: If waiting too long, try to find ANY alternative
       if (p.waitingTick > 800 && p.waitingTick % 200 === 0) {
            const altRoute = findRoute(state, p.floor, p.x, p.targetFloor);
            
            if (!altRoute) {
-               // Totally stuck? Rage quit.
                p.state = PersonState.LEAVING;
                p.targetX = -100;
                p.targetFloor = 1;
                p.destinationRoomId = undefined;
            } else if (altRoute.type === 'STAIRS') {
-                // Rage quit queue -> walk to stairs
                 p.state = PersonState.WALKING_TO_STAIRS;
                 p.usingStairId = altRoute.id;
                 p.targetX = altRoute.x + (ROOM_STATS[RoomType.STAIRS].width * CELL_WIDTH / 2);
                 p.waitingAtShaftX = undefined;
                 p.waitingTick = 0;
            } else if (altRoute.type === 'ELEVATOR' && altRoute.shaftX !== p.waitingAtShaftX) {
-                // Try a different shaft
                 p.state = PersonState.WALKING_TO_ELEVATOR;
                 p.waitingAtShaftX = altRoute.shaftX;
                 p.targetX = altRoute.shaftX + 50 + (Math.random() * 20);
-                p.waitingTick = 0; // Reset patience
+                p.waitingTick = 0; 
            }
       }
 
@@ -119,44 +115,25 @@ export function updatePerson(p: Person, state: GameState): Person {
           const elevator = state.elevators.find(e => {
               const mode = e.schedule ? e.schedule[state.hour] : ElevatorMode.NORMAL;
 
-              // 0. Peak Mode Strictness
-              // If in UP PEAK, refuse passengers wanting to go DOWN
               if (mode === ElevatorMode.UP_PEAK && personDir === 'DOWN') return false;
-              // If in DOWN PEAK, refuse passengers wanting to go UP
               if (mode === ElevatorMode.DOWN_PEAK && personDir === 'UP') return false;
 
-              // 1. Basic Eligibility
               if (Math.abs(e.x - shaftX) >= 1) return false;
               if (e.floor !== p.floor) return false;
               if (e.state !== ElevatorState.OPEN) return false;
               if (e.passengers.length >= e.capacity) return false;
               
-              // 1.5 Strict Zoning Check: MUST service current floor to pick up
               if (!e.servicedFloors[p.floor - 1]) return false;
               
-              // 1.6 Strict Zoning Check: MUST service target floor (OR a transfer floor?)
-              // Simplified: For boarding, we trust the routing. If route said "Take this shaft to X",
-              // then the car must allow going to X.
-              // Note: If this is a transfer, p.targetFloor might be the Skylobby, not final destination.
-              // The `assignTransportOrLeave` handles setting the intermediate target.
               if (!e.servicedFloors[p.targetFloor - 1]) return false; 
 
-              // 2. Directional Logic
-              // If IDLE, it's free real estate (it will adopt our direction)
               if (e.direction === 'IDLE') return true;
-              
-              // If Moving, it must match our direction
               if (e.direction === personDir) return true;
 
-              // 3. Turnaround Logic
-              // If it's going the opposite way, we can ONLY board if it has NO targets further in that direction.
-              // This effectively means it is turning around here.
               if (e.direction === 'UP') {
-                   // Car is UP. I want DOWN. Board only if no targets above this floor.
                    return !e.targetFloors.some(t => t > e.floor);
               }
               if (e.direction === 'DOWN') {
-                   // Car is DOWN. I want UP. Board only if no targets below this floor.
                    return !e.targetFloors.some(t => t < e.floor);
               }
               
@@ -171,7 +148,7 @@ export function updatePerson(p: Person, state: GameState): Person {
               if (!elevator.targetFloors.includes(p.targetFloor)) {
                   elevator.targetFloors.push(p.targetFloor);
               }
-              elevator.doorTimer = 0; // Hold door
+              elevator.doorTimer = 0; 
               p.waitingAtShaftX = undefined;
           }
       }
@@ -194,39 +171,30 @@ export function updatePerson(p: Person, state: GameState): Person {
               elevator.doorTimer = 0; 
               p.x = elevator.x + (CELL_WIDTH / 2);
 
-              // Check if we are at final destination or just a transfer
               if (p.destinationRoomId) {
                   const room = state.rooms.find(r => r.id === p.destinationRoomId);
                   
-                  // Are we on the correct floor for the final room?
                   if (room && room.floor === p.floor) {
                       p.state = PersonState.WALKING_TO_ROOM;
                       p.targetX = (room.x * CELL_WIDTH) + 20;
                   } else if (room) {
-                      // We are not at the target floor yet (Transfer!)
-                      // Recalculate route from here to final dest
-                      // IMPORTANT: Restore the actual final target floor for calculation
                       p.targetFloor = room.floor;
                       assignTransportOrLeave(state, p, room.floor);
                   } else {
-                      // Room gone?
                       p.state = PersonState.LEAVING;
                       p.targetX = -100;
                   }
               } else {
-                  // Leaving mode
                   if (p.floor === 1) {
                       p.state = PersonState.LEAVING;
                       p.targetX = -100;
                   } else {
-                      // Transferring to get to floor 1?
                       p.targetFloor = 1;
                       assignTransportOrLeave(state, p, 1);
                   }
               }
           }
       } else {
-          // Elevator disappeared?
           p.state = PersonState.LEAVING; 
           p.elevatorId = undefined;
           p.floor = 1;
@@ -257,8 +225,6 @@ export function updatePerson(p: Person, state: GameState): Person {
           assignTransportOrLeave(state, p, 1);
       }
   }
-
-  return p;
 }
 
 export function assignTransportOrLeave(state: GameState, p: Person, targetFloor: number) {
@@ -274,30 +240,14 @@ export function assignTransportOrLeave(state: GameState, p: Person, targetFloor:
         if (route.type === 'ELEVATOR') {
             p.state = PersonState.WALKING_TO_ELEVATOR;
             p.waitingAtShaftX = route.shaftX;
-            // Set intermediate target floor if necessary (handled by the route finding returning a leg)
-            // But wait, p.targetFloor is currently the FINAL destination.
-            // We need to know the INTERMEDIATE destination.
-            // Route logic needs to tell us "take elevator at X to floor Y".
-            // Since findRoute currently just returns the Transport Option (Shaft X),
-            // we have to infer the target floor or trust the elevator will take us to the 'transfer' floor.
-            
-            // Correction: p.targetFloor is used by `updatePerson` to board the elevator.
-            // If we are transferring, p.targetFloor MUST be the transfer floor.
-            
-            // Recalculate route to get the immediate target floor?
-            // Expensive. Let's adjust findRoute to return { type, id/x, targetFloor }?
-            // OR: We simply re-run the logic here quickly:
-            
-            // 1. Direct?
+            // Simplified transfer handling logic would go here
             if (canConnectDirectly(state, p.floor, targetFloor)) {
                 p.targetFloor = targetFloor;
             } else {
-                // Find the transfer floor again
                  const transferFloors = state.rooms
                     .filter(r => (r.type === RoomType.LOBBY || r.type === RoomType.SKYLOBBY) && r.floor !== p.floor && r.floor !== targetFloor)
                     .map(r => r.floor);
                  
-                 // Find the one that connects
                  for (const tFloor of transferFloors) {
                      if (canConnectDirectly(state, p.floor, tFloor) && canConnectDirectly(state, tFloor, targetFloor)) {
                          p.targetFloor = tFloor;
@@ -312,8 +262,6 @@ export function assignTransportOrLeave(state: GameState, p: Person, targetFloor:
             p.state = PersonState.WALKING_TO_STAIRS;
             p.usingStairId = route.id;
             p.targetX = route.x + (ROOM_STATS[RoomType.STAIRS].width * CELL_WIDTH / 2);
-            // Stairs generally go floor by floor, so targetFloor remains final, 
-            // but the person logic handles one floor at a time.
         }
     } else {
         if (p.floor === 1) {
@@ -350,14 +298,6 @@ function spawnPerson(state: GameState) {
   const targetRoom = destinations[Math.floor(Math.random() * destinations.length)];
   const baseColor = ROOM_STATS[targetRoom.type].color;
 
-  // Initial Route Check
-  // We need to know the first leg target floor immediately to set p.targetFloor correctly
-  // logic inside assignTransportOrLeave handles finding intermediate floors, 
-  // but we are creating the person raw here.
-  
-  // Quick Hack: Create dummy person, then run assign logic? No, too messy.
-  // Replicate logic:
-  
   let initialTargetFloor = targetRoom.floor;
   
   if (!canConnectDirectly(state, 1, targetRoom.floor)) {
@@ -372,9 +312,7 @@ function spawnPerson(state: GameState) {
              }
       }
       
-      // If still no path found, abort spawn
       if (initialTargetFloor === targetRoom.floor && !canConnectDirectly(state, 1, targetRoom.floor)) {
-          // No route possible
           return;
       }
   }
@@ -386,7 +324,7 @@ function spawnPerson(state: GameState) {
     id: `p-${Date.now()}-${Math.random()}`,
     floor: 1,
     x: -100,
-    targetFloor: initialTargetFloor, // Set to intermediate if transfer needed
+    targetFloor: initialTargetFloor,
     waitingAtShaftX: route.type === 'ELEVATOR' ? route.shaftX : undefined,
     usingStairId: route.type === 'STAIRS' ? route.id : undefined,
     targetX: route.type === 'ELEVATOR' ? route.shaftX + 50 : route.x + 40,
@@ -398,5 +336,6 @@ function spawnPerson(state: GameState) {
     waitingTick: 0
   };
   
+  // Direct mutation
   state.people.push(newPerson);
 }
