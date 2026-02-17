@@ -1,6 +1,6 @@
 
 import React, { useState } from 'react';
-import { GameState, RoomType, ToolType } from '../types';
+import { GameState, RoomType, ToolType, PersonState } from '../types';
 import { ROOM_STATS } from '../constants';
 
 interface ControlsProps {
@@ -24,6 +24,7 @@ const Controls: React.FC<ControlsProps> = ({ gameState, onSelectTool }) => {
   };
 
   const getInspectorMessage = () => {
+      // 1. Tool Tips
       if (gameState.selectedTool) {
           if (gameState.selectedTool === 'DEMOLISH') {
               return "BULLDOZER: Click rooms or elevators to destroy them. Costs vary.";
@@ -32,12 +33,24 @@ const Controls: React.FC<ControlsProps> = ({ gameState, onSelectTool }) => {
           return `BUILDING: ${stats.name} | COST: $${stats.cost} | INCOME: $${stats.income}/day | CAPACITY: ${stats.capacity}`;
       }
       
-      // Alerts
+      // 2. Critical Alerts
       if (!gameState.rooms.some(r => r.type === RoomType.OFFICE)) {
           return "⚠ WARNING: No Offices built! Build offices to attract tenants.";
       }
       
-      // Events
+      // 3. Smart Advisor (Scheduling Hints)
+      const waitingPeople = gameState.people.filter(p => p.state === PersonState.WAITING_FOR_ELEVATOR);
+      const lobbyQueue = waitingPeople.filter(p => p.floor === 1).length;
+      const upperQueue = waitingPeople.filter(p => p.floor > 1 && p.targetFloor === 1).length;
+
+      if (lobbyQueue > 5 && gameState.hour >= 6 && gameState.hour <= 10) {
+          return `⚠ ALERT: ${lobbyQueue} people waiting at Lobby! Enable UP PEAK mode to clear morning rush.`;
+      }
+      if (upperQueue > 5 && gameState.hour >= 16) {
+          return `⚠ ALERT: ${upperQueue} people trying to leave! Enable DOWN PEAK mode to clear evening rush.`;
+      }
+
+      // 4. General Status
       if (gameState.hour === 0 && gameState.time % 100 < 50) return "Daily income collected.";
       
       const movingCount = gameState.elevators.reduce((acc,e) => acc + e.passengers.length, 0);
@@ -134,14 +147,13 @@ const Controls: React.FC<ControlsProps> = ({ gameState, onSelectTool }) => {
             <div className="p-2 text-sm leading-tight bg-[#c0c0c0]">
                  <ul className="list-disc pl-4 space-y-1">
                      <li><strong>Elevators:</strong> Connect floors. Vital for movement.</li>
+                     <li><strong>Scheduler:</strong> Use UP PEAK for morning rush (7-10am) and DOWN PEAK for evening (5-7pm).</li>
                      <li><strong>Skylobby:</strong> Allows people to transfer between different elevator shafts. Use these to build taller!</li>
                      <li><strong>Offices:</strong> Generate daily income.</li>
                      <li><strong>Condos:</strong> Increase population.</li>
-                     <li><strong>Shops:</strong> High income, needs foot traffic.</li>
-                     <li><strong>Bulldozer:</strong> Remove misplaced rooms.</li>
                  </ul>
                  <div className="mt-3 pt-2 border-t border-gray-500 text-center text-gray-600 text-xs">
-                     Tip: Watch queues! Long waits make people leave.
+                     Tip: Click an elevator shaft to open the Inspector and set schedules.
                  </div>
             </div>
          </div>

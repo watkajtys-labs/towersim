@@ -6,7 +6,8 @@ import {
   ElevatorState, 
   Room, 
   Elevator,
-  ToolType
+  ToolType,
+  ElevatorMode
 } from './types';
 import { 
   CELL_WIDTH, 
@@ -16,7 +17,8 @@ import {
   FLOOR_HEIGHT_PX,
   GAME_TICK_MS
 } from './constants';
-import { tickGame, isValidPlacement } from './utils/gameLogic';
+import { tickGame } from './utils/gameLogic';
+import { isValidPlacement } from './utils/gridLogic';
 import TowerView from './components/TowerView';
 import Controls from './components/Controls';
 import ElevatorInspector from './components/ElevatorInspector';
@@ -157,7 +159,8 @@ const App: React.FC = () => {
                     direction: 'IDLE',
                     doorTimer: 0,
                     idleTimer: 0,
-                    servicedFloors: Array(MAX_FLOORS).fill(true) // Initialize Zoning
+                    servicedFloors: Array(MAX_FLOORS).fill(true), // Initialize Zoning
+                    schedule: Array(24).fill(ElevatorMode.NORMAL) // Initialize Schedule
                 };
                 newElevators.push(newElevator);
             } else {
@@ -189,7 +192,8 @@ const App: React.FC = () => {
                 maxFloor: floor,
                 returnFloor: 1, 
                 idleTimer: 0,
-                servicedFloors: Array(MAX_FLOORS).fill(true) // Initialize Zoning
+                servicedFloors: Array(MAX_FLOORS).fill(true), // Initialize Zoning
+                schedule: Array(24).fill(ElevatorMode.NORMAL) // Initialize Schedule
             };
             newElevators.push(newElevator);
         }
@@ -269,6 +273,7 @@ const App: React.FC = () => {
              selectedId={selectedElevatorId}
              elevators={gameState.elevators}
              people={gameState.people}
+             currentHour={gameState.hour}
              onClose={() => setSelectedElevatorId(null)}
              onUpdate={handleUpdateElevator}
           />

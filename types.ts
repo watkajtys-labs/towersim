@@ -31,6 +31,12 @@ export enum ElevatorState {
   CLOSING = 'CLOSING',
 }
 
+export enum ElevatorMode {
+  NORMAL = 'NORMAL',
+  UP_PEAK = 'UP_PEAK',     // Morning Rush: Prioritize LOBBY pickup, Return to LOBBY
+  DOWN_PEAK = 'DOWN_PEAK', // Evening Rush: Prioritize DOWN traffic, Return to TOP
+}
+
 export interface Coordinates {
   x: number;
   y: number; // Floor number essentially (visualized as y)
@@ -75,9 +81,10 @@ export interface Elevator {
   capacity: number;
   maxFloor: number;
   minFloor: number;
-  returnFloor: number; // Floor to return to when idle
+  returnFloor: number; // Floor to return to when idle (Default)
   idleTimer: number; // Ticks spent idle
   servicedFloors: boolean[]; // Index 0 = Floor 1. True if this car stops at this floor.
+  schedule: ElevatorMode[]; // Array of 24 modes, one for each hour of the day
 }
 
 export interface GameState {
