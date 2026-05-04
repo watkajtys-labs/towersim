@@ -3,8 +3,8 @@ import { GameState, RoomType, PersonState, ElevatorState } from '../types';
 import { ROOM_STATS, CELL_WIDTH } from '../constants';
 
 export type TransportOption = 
-  | { type: 'ELEVATOR', shaftX: number } 
-  | { type: 'STAIRS', id: string, x: number } 
+  | { type: 'ELEVATOR', shaftX: number, targetFloor: number } 
+  | { type: 'STAIRS', id: string, x: number, targetFloor: number } 
   | null;
 
 // Helper: Can any single elevator take us from f1 to f2?
@@ -27,7 +27,7 @@ export function findDirectRoute(state: GameState, currentFloor: number, currentX
     const relevantStairFloor = isGoingUp ? currentFloor : currentFloor - 1;
     const stairsOnFloor = state.rooms.filter(r => r.type === RoomType.STAIRS && r.floor === relevantStairFloor);
     
-    let bestStairOption: { id: string, x: number, cost: number } | null = null;
+    let bestStairOption: { id: string, x: number, cost: number, targetFloor: number } | null = null;
 
     if (stairsOnFloor.length > 0) {
         // Find closest stair room
@@ -58,7 +58,8 @@ export function findDirectRoute(state: GameState, currentFloor: number, currentX
         bestStairOption = { 
             id: closestStair.r.id, 
             x: closestStair.x, 
-            cost: totalStairCost
+            cost: totalStairCost,
+            targetFloor
         };
     }
 
@@ -81,7 +82,7 @@ export function findDirectRoute(state: GameState, currentFloor: number, currentX
         })
         .map(e => e.x)));
 
-    let bestElevatorOption: { shaftX: number, cost: number } | null = null;
+    let bestElevatorOption: { shaftX: number, cost: number, targetFloor: number } | null = null;
 
     if (validShaftsX.length > 0) {
         let minElevCost = Infinity;
@@ -119,7 +120,7 @@ export function findDirectRoute(state: GameState, currentFloor: number, currentX
         });
 
         if (bestShaft !== -1) {
-            bestElevatorOption = { shaftX: bestShaft, cost: minElevCost };
+            bestElevatorOption = { shaftX: bestShaft, cost: minElevCost, targetFloor };
         }
     }
 
@@ -129,14 +130,14 @@ export function findDirectRoute(state: GameState, currentFloor: number, currentX
     if (!bestStairOption && !bestElevatorOption) return null;
 
     // If one unavailable
-    if (!bestStairOption) return { type: 'ELEVATOR', shaftX: bestElevatorOption!.shaftX };
-    if (!bestElevatorOption) return { type: 'STAIRS', id: bestStairOption.id, x: bestStairOption.x };
+    if (!bestStairOption) return { type: 'ELEVATOR', shaftX: bestElevatorOption!.shaftX, targetFloor };
+    if (!bestElevatorOption) return { type: 'STAIRS', id: bestStairOption.id, x: bestStairOption.x, targetFloor };
 
     // Compare
     if (bestStairOption.cost < bestElevatorOption.cost) {
-        return { type: 'STAIRS', id: bestStairOption.id, x: bestStairOption.x };
+        return { type: 'STAIRS', id: bestStairOption.id, x: bestStairOption.x, targetFloor };
     } else {
-        return { type: 'ELEVATOR', shaftX: bestElevatorOption!.shaftX };
+        return { type: 'ELEVATOR', shaftX: bestElevatorOption!.shaftX, targetFloor };
     }
 }
 
@@ -147,34 +148,66 @@ export function findRoute(state: GameState, currentFloor: number, currentX: numb
     const directOption = findDirectRoute(state, currentFloor, currentX, targetFloor);
     if (directOption) return directOption;
 
-    // 2. Try Multi-Leg Route (Transfer at Lobby/Skylobby)
-    // Find all transfer floors (Floors with Lobby or Skylobby)
-    const transferFloors = state.rooms
-        .filter(r => (r.type === RoomType.LOBBY || r.type === RoomType.SKYLOBBY) && r.floor !== currentFloor && r.floor !== targetFloor)
-        .map(r => r.floor);
+    // 2. BFS to find a path of transfers
+    // Edges are defined by whether we can connect directly between two floors via elevator or stairs.
+    const visited = new Set<number>();
+    // Queue stores: [current_floor, first_transfer_floor]
+    // If it's the first step from origin, first_transfer_floor is the neighbor
+    const queue: { floor: number, firstLegTarget: number }[] = [];
+    
+    visited.add(currentFloor);
 
-    // Remove duplicates
-    const uniqueTransferFloors = Array.from(new Set(transferFloors));
+    // Get all valid floors in the building
+    const maxBuildingFloor = Math.max(...state.rooms.map(r => r.floor), ...state.elevators.map(e => e.maxFloor), 1);
+    const minBuildingFloor = Math.min(...state.rooms.map(r => r.floor), ...state.elevators.map(e => e.minFloor), 1);
 
-    // Heuristic: Sort transfer floors by proximity to Target first, then proximity to Current
-    // This encourages taking the longest possible first leg towards the destination
-    uniqueTransferFloors.sort((a, b) => {
-        const distA = Math.abs(targetFloor - a);
-        const distB = Math.abs(targetFloor - b);
-        return distA - distB;
-    });
+    // Helper to get connected floors
+    const getConnected = (f: number): number[] => {
+        const connected = [];
+        for (let i = minBuildingFloor; i <= maxBuildingFloor; i++) {
+            if (i === f) continue;
+            // Check elevators
+            if (canConnectDirectly(state, f, i)) {
+                connected.push(i);
+                continue;
+            }
+            // Check stairs (stairs connect adjacent floors)
+            const minF = Math.min(f, i);
+            const maxF = Math.max(f, i);
+            if (maxF - minF === 1) {
+                const stairFloor = maxF === f ? minF : f;
+                if (state.rooms.some(r => r.type === RoomType.STAIRS && r.floor === stairFloor)) {
+                    connected.push(i);
+                }
+            }
+        }
+        return connected;
+    };
 
-    for (const tFloor of uniqueTransferFloors) {
-        // Can we get from Current -> Transfer?
-        const canLeg1 = canConnectDirectly(state, currentFloor, tFloor);
-        // Can we get from Transfer -> Target?
-        const canLeg2 = canConnectDirectly(state, tFloor, targetFloor);
+    const initialConnected = getConnected(currentFloor);
+    for (const neighbor of initialConnected) {
+        if (neighbor === targetFloor) {
+            // Direct route handles this, but just in case
+            return findDirectRoute(state, currentFloor, currentX, neighbor);
+        }
+        visited.add(neighbor);
+        queue.push({ floor: neighbor, firstLegTarget: neighbor });
+    }
 
-        if (canLeg1 && canLeg2) {
-             // Valid path found: Current -> Transfer -> Target
-             // We only return the immediate route (Leg 1)
-             // The person will recalculate upon arrival at the Skylobby
-             return findDirectRoute(state, currentFloor, currentX, tFloor);
+    let bfsIndex = 0;
+    while (bfsIndex < queue.length) {
+        const { floor: currentF, firstLegTarget } = queue[bfsIndex++];
+        
+        const connected = getConnected(currentF);
+        for (const neighbor of connected) {
+            if (neighbor === targetFloor) {
+                // Reached destination, the first leg to take is `firstLegTarget`
+                return findDirectRoute(state, currentFloor, currentX, firstLegTarget);
+            }
+            if (!visited.has(neighbor)) {
+                visited.add(neighbor);
+                queue.push({ floor: neighbor, firstLegTarget });
+            }
         }
     }
 

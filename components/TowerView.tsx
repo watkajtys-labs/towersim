@@ -35,8 +35,8 @@ const TowerView: React.FC<TowerViewProps> = ({
   const occupiedRoomIds = useMemo(() => {
     const ids = new Set<string>();
     gameState.people.forEach(p => {
-        if (p.state === PersonState.WORKING && p.destinationRoomId) {
-            ids.add(p.destinationRoomId);
+        if (p.state === PersonState.WORKING && p.itinerary.length > 0) {
+            ids.add(p.itinerary[0].id);
         }
     });
     return ids;

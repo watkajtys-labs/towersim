@@ -13,6 +13,7 @@ export type ToolType = RoomType | 'DEMOLISH';
 
 export enum PersonState {
   IDLE = 'IDLE',
+  PLANNING = 'PLANNING',
   WALKING_TO_ELEVATOR = 'WALKING_TO_ELEVATOR',
   WAITING_FOR_ELEVATOR = 'WAITING_FOR_ELEVATOR',
   RIDING_ELEVATOR = 'RIDING_ELEVATOR',
@@ -62,7 +63,7 @@ export interface Person {
   elevatorId?: string; // If riding
   color: string; // Current display color (changes with stress)
   baseColor: string; // Original shirt color
-  destinationRoomId?: string;
+  itinerary: Room[]; // Sequence of objective locations
   waitingAtShaftX?: number; // Which shaft (X coord) are they queuing for
   waitingTick: number; // How long have they been waiting for an elevator
   usingStairId?: string; // ID of the stair room they are using
