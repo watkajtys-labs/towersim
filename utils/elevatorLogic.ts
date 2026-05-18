@@ -1,6 +1,6 @@
 
 import { Elevator, Person, PersonState, ElevatorState, ElevatorMode } from '../types';
-import { MAX_FLOORS, DOOR_TIME, ELEVATOR_SPEED, FLOOR_HEIGHT_PX, ELEVATOR_RETURN_TICKS } from '../constants';
+import { MAX_FLOORS, DOOR_TIME, ELEVATOR_SPEED, FLOOR_HEIGHT_PX, ELEVATOR_RETURN_TIME } from '../constants';
 
 export function dispatchElevators(elevators: Elevator[], people: Person[], hour: number): void {
     // Group requests by Shaft + Direction
@@ -113,7 +113,7 @@ export function dispatchElevators(elevators: Elevator[], people: Person[], hour:
     });
 }
 
-export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): void {
+export function moveElevator(ev: Elevator, allPeople: Person[], hour: number, deltaTimeSec: number): void {
   // 1. Full Car Bypass Logic
   if (ev.passengers.length >= ev.capacity) {
       const dropOffs = new Set<number>();
@@ -140,12 +140,12 @@ export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): v
 
   // STATE: OPEN
   if (ev.state === ElevatorState.OPEN) {
-      ev.doorTimer++;
+      ev.doorTimer += deltaTimeSec;
       const hasPassengers = ev.passengers.length > 0;
       const isFull = ev.passengers.length >= ev.capacity;
       
       let baseTime = DOOR_TIME;
-      if (isFull) baseTime = 5; 
+      if (isFull) baseTime = 0.165; 
       else if (hasPassengers) baseTime = DOOR_TIME / 2;
 
       if (ev.doorTimer > baseTime) {
@@ -214,7 +214,7 @@ export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): v
       }
 
       // Return Home Logic
-      ev.idleTimer++;
+      ev.idleTimer += deltaTimeSec;
       
       const mode = ev.schedule ? ev.schedule[hour] : ElevatorMode.NORMAL;
       let effectiveReturnFloor = ev.returnFloor;
@@ -235,7 +235,7 @@ export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): v
       if (ev.floor === validReturn) {
           ev.idleTimer = 0;
           ev.direction = 'IDLE';
-      } else if (ev.idleTimer > ELEVATOR_RETURN_TICKS) {
+      } else if (ev.idleTimer > ELEVATOR_RETURN_TIME) {
           if (!ev.targetFloors.includes(validReturn)) {
               ev.targetFloors.push(validReturn);
           }
@@ -253,7 +253,7 @@ export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): v
       let floorHit = -1;
 
       if (ev.direction === 'UP') {
-          nextY += ELEVATOR_SPEED;
+          nextY += ELEVATOR_SPEED * deltaTimeSec;
           const currentFloorIndex = Math.floor(ev.currentY / FLOOR_HEIGHT_PX);
           const nextFloorIndex = Math.floor(nextY / FLOOR_HEIGHT_PX);
           if (nextFloorIndex > currentFloorIndex) {
@@ -262,7 +262,7 @@ export function moveElevator(ev: Elevator, allPeople: Person[], hour: number): v
               nextY = (floorHit - 1) * FLOOR_HEIGHT_PX;
           }
       } else if (ev.direction === 'DOWN') {
-          nextY -= ELEVATOR_SPEED;
+          nextY -= ELEVATOR_SPEED * deltaTimeSec;
           const currentFloorIndex = Math.ceil(ev.currentY / FLOOR_HEIGHT_PX);
           const nextFloorIndex = Math.ceil(nextY / FLOOR_HEIGHT_PX);
           if (nextFloorIndex < currentFloorIndex) {

@@ -14,8 +14,7 @@ import {
   MAX_FLOORS, 
   ROOM_STATS, 
   TOWER_WIDTH_CELLS,
-  FLOOR_HEIGHT_PX,
-  GAME_TICK_MS
+  FLOOR_HEIGHT_PX
 } from './constants';
 import { tickGame } from './utils/gameLogic';
 import { isValidPlacement } from './utils/gridLogic';
@@ -57,38 +56,28 @@ const App: React.FC = () => {
   
   const requestRef = useRef<number>(0);
   const lastTimeRef = useRef<number>(0);
-  const accumulatorRef = useRef<number>(0);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // Game Loop with Fixed Timestep
+  // Game Loop with Variable Timestep
   const animate = useCallback((time: number) => {
     if (lastTimeRef.current === 0) {
       lastTimeRef.current = time;
     }
     
-    const deltaTime = time - lastTimeRef.current;
+    const deltaTimeMs = time - lastTimeRef.current;
     lastTimeRef.current = time;
     
-    accumulatorRef.current += deltaTime;
-
-    // Safety cap: prevents "spiral of death" if the tab is backgrounded 
-    // or if simulation takes longer than the tick interval.
-    // We never simulate more than 250ms (~8 ticks) per frame.
-    if (accumulatorRef.current > 250) {
-        accumulatorRef.current = 250;
-    }
-
-    let hasTicked = false;
-    while (accumulatorRef.current >= GAME_TICK_MS) {
-      tickGame(gameStateRef.current);
-      accumulatorRef.current -= GAME_TICK_MS;
-      hasTicked = true;
+    // Safety cap to prevent spiral of death when switching tabs
+    let safeDeltaMs = deltaTimeMs;
+    if (safeDeltaMs > 250) {
+        safeDeltaMs = 250;
     }
     
-    // Only trigger React render if the game state actually advanced
-    if (hasTicked) {
-        setRenderState({ ...gameStateRef.current });
-    }
+    const deltaTimeSec = safeDeltaMs / 1000;
+
+    tickGame(gameStateRef.current, deltaTimeSec);
+    
+    setRenderState({ ...gameStateRef.current });
     
     requestRef.current = requestAnimationFrame(animate);
   }, []);

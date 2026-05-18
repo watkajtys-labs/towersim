@@ -10,20 +10,26 @@ export { isValidPlacement };
 
 // --- MAIN LOOP ---
 
-export const tickGame = (state: GameState): void => {
+export const tickGame = (state: GameState, deltaTimeSec: number): void => {
   // Direct mutation of time
-  state.time++;
+  const TICKS_PER_SECOND = 1000 / 33;
+  const prevHourTick = Math.floor(state.time / 100);
+  state.time += deltaTimeSec * TICKS_PER_SECOND;
+  const currHourTick = Math.floor(state.time / 100);
 
-  if (state.time % 100 === 0) {
-    state.hour += 1;
-    if (state.hour >= 24) {
-      state.hour = 0;
-      state.day += 1;
-      
-      let dailyIncome = 0;
-      state.rooms.forEach(room => dailyIncome += ROOM_STATS[room.type].income);
-      state.elevators.forEach(ev => dailyIncome -= (Math.abs(ev.maxFloor - ev.minFloor) + 1) * 10);
-      state.money += dailyIncome;
+  if (currHourTick > prevHourTick) {
+    const hoursPassed = currHourTick - prevHourTick;
+    for (let i = 0; i < hoursPassed; i++) {
+        state.hour += 1;
+        if (state.hour >= 24) {
+          state.hour = 0;
+          state.day += 1;
+          
+          let dailyIncome = 0;
+          state.rooms.forEach(room => dailyIncome += ROOM_STATS[room.type].income);
+          state.elevators.forEach(ev => dailyIncome -= (Math.abs(ev.maxFloor - ev.minFloor) + 1) * 10);
+          state.money += dailyIncome;
+        }
     }
   }
 
@@ -66,7 +72,7 @@ export const tickGame = (state: GameState): void => {
   dispatchElevators(state.elevators, state.people, state.hour);
 
   for (const ev of state.elevators) {
-      moveElevator(ev, state.people, state.hour);
+      moveElevator(ev, state.people, state.hour, deltaTimeSec);
   }
   
   // PERSON LOGIC (Direct Mutation)
@@ -74,9 +80,9 @@ export const tickGame = (state: GameState): void => {
   // Using a backwards loop or filter is necessary when removing items
   // Filter creates a new array reference which is good for React detection on the people array
   state.people = state.people.filter(p => {
-      updatePerson(p, state);
+      updatePerson(p, state, deltaTimeSec);
       return p.state !== PersonState.LEAVING || p.x > -100;
   });
 
-  handleSpawning(state);
+  handleSpawning(state, deltaTimeSec);
 };

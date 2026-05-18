@@ -4,15 +4,18 @@ import { CELL_WIDTH, ROOM_STATS, PERSON_SPEED, STAIR_TIME, WORK_TIME } from '../
 import { lerpColor, isAtTarget } from './helpers';
 import { findRoute, canConnectDirectly } from './pathfinding';
 
-export function updatePerson(p: Person, state: GameState): void {
+export function updatePerson(p: Person, state: GameState, deltaTimeSec: number): void {
   // 0. Update Patience & Re-route
   if (p.state === PersonState.WAITING_FOR_ELEVATOR) {
-      p.waitingTick++;
-      const MAX_PATIENCE = 1500; 
+      p.waitingTick += deltaTimeSec;
+      const MAX_PATIENCE = 50.0; // 1500 ticks = 50s
       const stressFactor = Math.min(1, p.waitingTick / MAX_PATIENCE);
       p.color = lerpColor(p.baseColor, '#FF0000', stressFactor);
 
-      if (p.waitingTick > 800 && p.waitingTick % 200 === 0) {
+      if (p.waitingTick > 26.4) {
+          const prevCheck = Math.floor((p.waitingTick - deltaTimeSec) / 6.6);
+          const currCheck = Math.floor(p.waitingTick / 6.6);
+          if (currCheck > prevCheck) {
            const altRoute = findRoute(state, p.floor, p.x, p.targetFloor);
            
            if (!altRoute) {
@@ -32,6 +35,7 @@ export function updatePerson(p: Person, state: GameState): void {
                 p.targetX = altRoute.shaftX + 50 + (Math.random() * 20);
                 p.waitingTick = 0; 
            }
+          }
       }
 
   } else if (p.color !== p.baseColor && p.state !== PersonState.LEAVING) {
@@ -49,7 +53,7 @@ export function updatePerson(p: Person, state: GameState): void {
       PersonState.WAITING_FOR_ELEVATOR 
     ].includes(p.state)) {
     
-    if (isAtTarget(p.x, p.targetX, PERSON_SPEED)) {
+    if (isAtTarget(p.x, p.targetX, PERSON_SPEED * deltaTimeSec)) {
       p.x = p.targetX;
       
       if (p.state === PersonState.WALKING_TO_ELEVATOR) {
@@ -59,7 +63,7 @@ export function updatePerson(p: Person, state: GameState): void {
         p.stateTimer = STAIR_TIME; 
       } else if (p.state === PersonState.WALKING_TO_ROOM) {
         p.state = PersonState.WORKING;
-        p.stateTimer = WORK_TIME + Math.random() * 200;
+        p.stateTimer = WORK_TIME + Math.random() * 6.6;
         const room = state.rooms.find(r => r.id === p.destinationRoomId);
         if (room) {
            const minX = room.x * CELL_WIDTH + 10;
@@ -68,13 +72,13 @@ export function updatePerson(p: Person, state: GameState): void {
         }
       }
     } else {
-      p.x += (p.x < p.targetX) ? PERSON_SPEED : -PERSON_SPEED;
+      p.x += (p.x < p.targetX) ? (PERSON_SPEED * deltaTimeSec) : -(PERSON_SPEED * deltaTimeSec);
     }
   }
 
   // 2. STAIRS
   if (p.state === PersonState.USING_STAIRS) {
-      p.stateTimer--;
+      p.stateTimer -= deltaTimeSec;
       if (p.stateTimer <= 0) {
           const direction = p.targetFloor > p.floor ? 1 : -1;
           p.floor += direction;
@@ -204,7 +208,7 @@ export function updatePerson(p: Person, state: GameState): void {
 
   // 5. Working
   if (p.state === PersonState.WORKING) {
-      p.stateTimer--;
+      p.stateTimer -= deltaTimeSec;
 
       const room = state.rooms.find(r => r.id === p.destinationRoomId);
       if (!room) {
@@ -273,7 +277,7 @@ export function assignTransportOrLeave(state: GameState, p: Person, targetFloor:
     }
 }
 
-export function handleSpawning(state: GameState) {
+export function handleSpawning(state: GameState, deltaTimeSec: number) {
   const officeCapacity = state.rooms.filter(r => r.type === RoomType.OFFICE).length * ROOM_STATS[RoomType.OFFICE].capacity;
   const currentPop = state.people.length; 
   const maxPop = Math.max(20, officeCapacity * 1.5);
@@ -282,6 +286,9 @@ export function handleSpawning(state: GameState) {
       let spawnChance = 0.02; 
       if (state.hour >= 7 && state.hour <= 9) spawnChance = 0.3; // Rush Hour
       if (state.hour >= 12 && state.hour <= 13) spawnChance = 0.15; // Lunch
+      
+      const TICKS_PER_SECOND = 1000 / 33;
+      spawnChance *= (deltaTimeSec * TICKS_PER_SECOND);
       
       if (Math.random() < spawnChance) {
           spawnPerson(state);
