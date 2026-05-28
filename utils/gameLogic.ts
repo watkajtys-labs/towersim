@@ -1,6 +1,6 @@
 
 import { GameState, PersonState, RoomType } from '../types';
-import { ROOM_STATS, CELL_WIDTH } from '../constants';
+import { ROOM_STATS, CELL_WIDTH, HOUR_TICK_MS } from '../constants';
 import { dispatchElevators, moveElevator } from './elevatorLogic';
 import { updatePerson, handleSpawning } from './personLogic';
 import { isValidPlacement } from './gridLogic';
@@ -10,11 +10,12 @@ export { isValidPlacement };
 
 // --- MAIN LOOP ---
 
-export const tickGame = (state: GameState): void => {
-  // Direct mutation of time
-  state.time++;
+export const tickGame = (state: GameState, deltaTime: number): void => {
+  const previousTime = state.time;
+  state.time += deltaTime;
 
-  if (state.time % 100 === 0) {
+  // Advance hour if we crossed the boundary
+  if (Math.floor(previousTime / HOUR_TICK_MS) < Math.floor(state.time / HOUR_TICK_MS)) {
     state.hour += 1;
     if (state.hour >= 24) {
       state.hour = 0;
@@ -66,7 +67,7 @@ export const tickGame = (state: GameState): void => {
   dispatchElevators(state.elevators, state.people, state.hour);
 
   for (const ev of state.elevators) {
-      moveElevator(ev, state.people, state.hour);
+      moveElevator(ev, state.people, state.hour, deltaTime);
   }
   
   // PERSON LOGIC (Direct Mutation)
@@ -74,9 +75,9 @@ export const tickGame = (state: GameState): void => {
   // Using a backwards loop or filter is necessary when removing items
   // Filter creates a new array reference which is good for React detection on the people array
   state.people = state.people.filter(p => {
-      updatePerson(p, state);
+      updatePerson(p, state, deltaTime);
       return p.state !== PersonState.LEAVING || p.x > -100;
   });
 
-  handleSpawning(state);
+  handleSpawning(state, deltaTime);
 };

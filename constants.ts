@@ -10,8 +10,6 @@ export const GROUND_FLOOR = 1;
 export const TOWER_WIDTH_CELLS = 40;
 export const TOWER_WIDTH_PX = TOWER_WIDTH_CELLS * CELL_WIDTH;
 
-export const GAME_TICK_MS = 33; // ~30 FPS
-
 // Room Costs and Stats
 export const ROOM_STATS: Record<RoomType, { 
   cost: number; 
@@ -30,9 +28,10 @@ export const ROOM_STATS: Record<RoomType, {
   [RoomType.STAIRS]: { cost: 500, width: 2, name: 'Stairs', income: -10, color: '#999999', capacity: 50 },
 };
 
-export const ELEVATOR_SPEED = 10.0; // Snappy movement
-export const PERSON_SPEED = 6.0; // Fast walking
-export const DOOR_TIME = 20; // Short wait
-export const WORK_TIME = 500; // Ticks to stay in office
-export const ELEVATOR_RETURN_TICKS = 10; // ~0.3 seconds before returning to lobby (Very fast)
-export const STAIR_TIME = 60; // Ticks to climb one floor
+export const ELEVATOR_SPEED = 300.0; // px/sec
+export const PERSON_SPEED = 180.0; // px/sec
+export const DOOR_TIME_MS = 660; // ms
+export const WORK_TIME_MS = 16500; // ms
+export const ELEVATOR_RETURN_MS = 330; // ms
+export const STAIR_TIME_MS = 1980; // ms
+export const HOUR_TICK_MS = 3300; // ms
