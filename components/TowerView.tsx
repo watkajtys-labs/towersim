@@ -11,6 +11,7 @@ import { InteractionLayer } from './tower/InteractionLayer';
 
 interface TowerViewProps {
   gameState: GameState;
+  alpha: number;
   onPlaceRoom: (x: number, floor: number) => void;
   hoverX: number;
   hoverY: number;
@@ -22,6 +23,7 @@ interface TowerViewProps {
 
 const TowerView: React.FC<TowerViewProps> = ({ 
     gameState, 
+    alpha,
     onPlaceRoom, 
     hoverX, 
     hoverY, 
@@ -115,6 +117,7 @@ const TowerView: React.FC<TowerViewProps> = ({
             people={gameState.people} 
             rooms={gameState.rooms} 
             hour={gameState.hour}
+            alpha={alpha}
           />
           
           <InteractionLayer 

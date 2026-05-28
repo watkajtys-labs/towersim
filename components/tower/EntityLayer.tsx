@@ -2,17 +2,20 @@
 import React from 'react';
 import { Elevator, GameState, Room, ElevatorMode, RoomType, ElevatorState, PersonState } from '../../types';
 import { CELL_WIDTH, FLOOR_HEIGHT_PX, ROOM_STATS } from '../../constants';
+import { lerp } from '../../utils/math';
 
 export const EntityLayer = ({ 
     elevators, 
     people, 
     rooms,
-    hour
+    hour,
+    alpha
 }: { 
     elevators: Elevator[], 
     people: GameState['people'], 
     rooms: Room[],
-    hour: number
+    hour: number,
+    alpha: number
 }) => {
     
     const elevatorElements = elevators.map(ev => {
@@ -22,6 +25,9 @@ export const EntityLayer = ({
              
              // Check Mode
              const mode = ev.schedule ? ev.schedule[hour] : ElevatorMode.NORMAL;
+             
+             // Interpolate currentY
+             const interpY = lerp(ev.prevCurrentY ?? ev.currentY, ev.currentY, alpha);
 
              return (
                  <div key={ev.id} className="absolute pointer-events-none z-30"
@@ -35,7 +41,7 @@ export const EntityLayer = ({
                      <div className="absolute w-[34px] h-[36px] bg-[#902e2e] border border-black left-1/2 transition-none shadow-md"
                         style={{
                           bottom: 0,
-                          transform: `translate3d(-50%, -${ev.currentY - bottomPos + 2}px, 0)`
+                          transform: `translate3d(-50%, -${interpY - bottomPos + 2}px, 0)`
                         }}
                      >
                         {/* MODE INDICATOR BADGE */}
@@ -79,12 +85,15 @@ export const EntityLayer = ({
     const peopleElements = people.map(p => {
              if (p.state === PersonState.RIDING_ELEVATOR) return null;
              if (p.state === PersonState.WORKING) return null;
+             
+             const interpX = lerp(p.prevX ?? p.x, p.x, alpha);
 
              const bottomPos = (p.floor - 1) * FLOOR_HEIGHT_PX;
              
              if (p.state === PersonState.USING_STAIRS) {
                 const isGoingUp = p.targetFloor > p.floor;
-                const progress = 1 - (p.stateTimer / 60);
+                const interpStateTimer = lerp(p.prevStateTimer ?? p.stateTimer, p.stateTimer, alpha);
+                const progress = 1 - (interpStateTimer / 60);
 
                 const stairWidth = ROOM_STATS[RoomType.STAIRS].width * CELL_WIDTH; 
                 const xLeft = 15;
@@ -119,7 +128,7 @@ export const EntityLayer = ({
                 }
 
                 const stairRoom = rooms.find(r => r.id === p.usingStairId);
-                let finalX = p.x;
+                let finalX = interpX;
                 if (stairRoom) {
                     finalX = (stairRoom.x * CELL_WIDTH) + xOffset;
                 }
@@ -148,7 +157,7 @@ export const EntityLayer = ({
                  style={{
                    left: 0,
                    bottom: 0,
-                   transform: `translate3d(${p.x - 5}px, -${bottomPos + 2}px, 0)`
+                   transform: `translate3d(${interpX - 5}px, -${bottomPos + 2}px, 0)`
                  }}
                >
                   <div className="w-full h-full rounded-sm border border-black/30" style={{ backgroundColor: p.color }}></div>

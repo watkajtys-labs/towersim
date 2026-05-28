@@ -11,6 +11,16 @@ export { isValidPlacement };
 // --- MAIN LOOP ---
 
 export const tickGame = (state: GameState): void => {
+  // Store previous state for interpolation
+  for (const ev of state.elevators) {
+    ev.prevCurrentY = ev.currentY;
+  }
+  for (const p of state.people) {
+    p.prevX = p.x;
+    p.prevFloor = p.floor;
+    p.prevStateTimer = p.stateTimer;
+  }
+
   // Direct mutation of time
   state.time++;
 

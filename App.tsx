@@ -51,6 +51,7 @@ const App: React.FC = () => {
   
   // A shallow copy state used ONLY to trigger React re-renders.
   const [renderState, setRenderState] = useState<GameState>(INITIAL_STATE);
+  const [alpha, setAlpha] = useState<number>(0);
   
   const [hoverGrid, setHoverGrid] = useState<{x: number, y: number}>({x: -1, y: -1});
   const [selectedElevatorId, setSelectedElevatorId] = useState<string | null>(null);
@@ -85,10 +86,13 @@ const App: React.FC = () => {
       hasTicked = true;
     }
     
+    const currentAlpha = accumulatorRef.current / GAME_TICK_MS;
+
     // Only trigger React render if the game state actually advanced
     if (hasTicked) {
         setRenderState({ ...gameStateRef.current });
     }
+    setAlpha(currentAlpha);
     
     requestRef.current = requestAnimationFrame(animate);
   }, []);
@@ -274,6 +278,7 @@ const App: React.FC = () => {
           <div className="min-w-[1200px] min-h-[2000px] flex justify-center pt-20">
              <TowerView 
                gameState={renderState} 
+               alpha={alpha}
                onPlaceRoom={handlePlaceRoom}
                hoverX={hoverGrid.x}
                hoverY={hoverGrid.y}
