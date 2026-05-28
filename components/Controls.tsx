@@ -1,7 +1,7 @@
 
 import React, { useState } from 'react';
 import { GameState, RoomType, ToolType, PersonState } from '../types';
-import { ROOM_STATS } from '../constants';
+import { ROOM_STATS, HOUR_TICK_MS } from '../constants';
 
 interface ControlsProps {
   gameState: GameState;
@@ -51,12 +51,12 @@ const Controls: React.FC<ControlsProps> = ({ gameState, onSelectTool }) => {
       }
 
       // 4. General Status
-      if (gameState.hour === 0 && gameState.time % 100 < 50) return "Daily income collected.";
+      if (gameState.hour === 0 && (gameState.time % HOUR_TICK_MS) < (HOUR_TICK_MS / 2)) return "Daily income collected.";
       
       const movingCount = gameState.elevators.reduce((acc,e) => acc + e.passengers.length, 0);
       if (movingCount > 0) return `TRANSPORT: ${movingCount} people currently in elevators.`;
 
-      if (gameState.people.length > 0 && gameState.time % 100 < 20) return "Simulating tenant behavior...";
+      if (gameState.people.length > 0 && (gameState.time % HOUR_TICK_MS) < (HOUR_TICK_MS / 5)) return "Simulating tenant behavior...";
 
       return "Ready. Select a tool from the left menu to start building.";
   };

@@ -116,8 +116,8 @@ const ElevatorInspector: React.FC<ElevatorInspectorProps> = ({ selectedId, eleva
   };
 
   const getStressColorClass = (waitTicks: number) => {
-      if (waitTicks > 800) return 'text-red-500 animate-pulse';
-      if (waitTicks > 400) return 'text-yellow-400';
+      if (waitTicks > 26400) return 'text-red-500 animate-pulse';
+      if (waitTicks > 13200) return 'text-yellow-400';
       return 'text-green-400';
   };
 

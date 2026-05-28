@@ -1,5 +1,6 @@
 
 import React, { memo } from 'react';
+import { HOUR_TICK_MS } from '../../constants';
 
 const SKY_STOPS = [
     { h: 0, t: [0, 0, 10], b: [0, 0, 30] },        
@@ -18,7 +19,7 @@ const SKY_STOPS = [
 ];
 
 export const SkyLayer = memo(({ hour, time }: { hour: number, time: number }) => {
-    const currentHourFloat = hour + (time % 100) / 100;
+    const currentHourFloat = hour + (time % HOUR_TICK_MS) / HOUR_TICK_MS;
 
     const getSkyGradient = (currentHour: number) => {
         let start = SKY_STOPS[0];
