@@ -54,11 +54,14 @@ export interface Room {
 export interface Person {
   id: string;
   floor: number;
+  prevFloor?: number; // Added for interpolation
   x: number; // Pixel X position within the floor
+  prevX?: number; // Added for interpolation
   targetFloor: number;
   targetX: number;
   state: PersonState;
   stateTimer: number; // For waiting/working durations
+  prevStateTimer?: number; // Added for interpolation
   elevatorId?: string; // If riding
   color: string; // Current display color (changes with stress)
   baseColor: string; // Original shirt color
@@ -72,6 +75,7 @@ export interface Elevator {
   id: string;
   x: number; // Grid X position of the shaft
   currentY: number; // Pixel Y position (smooth movement)
+  prevCurrentY?: number; // Added for interpolation
   floor: number; // Discrete floor
   targetFloors: number[]; // Queue of floors to visit
   state: ElevatorState;
